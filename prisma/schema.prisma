@@ -1,0 +1,181 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   @default("STAFF") // ADMIN | STAFF
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessionsOpened Session[]     @relation("OpenedBy")
+  sessionsClosed Session[]     @relation("ClosedBy")
+  payments       Payment[]
+  expenses       Expense[]
+  activityLogs   ActivityLog[]
+  productSales   ProductSale[]
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sessions Session[]
+  payments Payment[]
+  sales    ProductSale[]
+
+  @@index([name])
+  @@index([phone])
+}
+
+model SnookerTable {
+  id         String   @id @default(cuid())
+  name       String
+  type       String   @default("Standard")
+  hourlyRate Float
+  status     String   @default("AVAILABLE") // AVAILABLE | PLAYING | MAINTENANCE
+  notes      String?
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  sessions Session[]
+}
+
+model Session {
+  id                String    @id @default(cuid())
+  customerId        String?
+  tableId           String
+  startTime         DateTime
+  endTime           DateTime?
+  durationMs        Int       @default(0)
+  hourlyRate        Float
+  automaticAmount   Float     @default(0)
+  discount          Float     @default(0)
+  manualAdjustment  Float     @default(0)
+  finalAmount       Float     @default(0)
+  paidAmount        Float     @default(0)
+  pendingAmount     Float     @default(0)
+  paymentStatus     String    @default("UNPAID") // PAID | UNPAID | PARTIAL | DISCOUNTED
+  adjustmentReason  String?
+  notes             String?
+  status            String    @default("ACTIVE") // ACTIVE | CLOSED
+  createdById       String
+  closedById        String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  customer Customer?     @relation(fields: [customerId], references: [id])
+  table    SnookerTable  @relation(fields: [tableId], references: [id])
+  openedBy User          @relation("OpenedBy", fields: [createdById], references: [id])
+  closedBy User?         @relation("ClosedBy", fields: [closedById], references: [id])
+  payments Payment[]
+  sales    ProductSale[]
+
+  @@index([status])
+  @@index([startTime])
+  @@index([paymentStatus])
+  @@index([tableId])
+  @@index([customerId])
+}
+
+model Payment {
+  id         String   @id @default(cuid())
+  sessionId  String?
+  customerId String?
+  userId     String
+  amount     Float
+  method     String   @default("CASH")
+  note       String?
+  createdAt  DateTime @default(now())
+
+  session  Session?  @relation(fields: [sessionId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+}
+
+model Expense {
+  id         String   @id @default(cuid())
+  category   String
+  amount     Float
+  note       String?
+  date       DateTime
+  userId     String
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([date])
+  @@index([category])
+}
+
+model Product {
+  id        String   @id @default(cuid())
+  name      String
+  price     Float
+  category  String   @default("Drinks")
+  stock     Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sales ProductSale[]
+}
+
+model ProductSale {
+  id         String   @id @default(cuid())
+  productId  String
+  sessionId  String?
+  customerId String?
+  userId     String
+  quantity   Int
+  unitPrice  Float
+  total      Float
+  createdAt  DateTime @default(now())
+
+  product  Product   @relation(fields: [productId], references: [id])
+  session  Session?  @relation(fields: [sessionId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+}
+
+model Setting {
+  id                 String   @id @default("club")
+  clubName           String   @default("Snooker Club")
+  logoUrl            String?
+  address            String?
+  phone              String?
+  currency           String   @default("Rs.")
+  defaultHourlyRate  Float    @default(600)
+  taxPercent         Float    @default(0)
+  billingMethod      String   @default("PER_MINUTE") // PER_MINUTE | PER_15 | PER_30 | PER_HOUR
+  receiptFooter      String?
+  updatedAt          DateTime @updatedAt
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  details   String
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+}

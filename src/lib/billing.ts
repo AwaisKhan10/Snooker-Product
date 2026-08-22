@@ -1,0 +1,99 @@
+export type BillingMethod = "PER_MINUTE" | "PER_15" | "PER_30" | "PER_HOUR";
+
+export function roundMoney(value: number): number {
+  return Math.round(value);
+}
+
+export function billedMinutes(durationMinutes: number, method: BillingMethod): number {
+  if (durationMinutes <= 0) return 0;
+  switch (method) {
+    case "PER_MINUTE":
+      return durationMinutes;
+    case "PER_15":
+      return Math.ceil(durationMinutes / 15) * 15;
+    case "PER_30":
+      return Math.ceil(durationMinutes / 30) * 30;
+    case "PER_HOUR":
+      return Math.ceil(durationMinutes / 60) * 60;
+    default:
+      return durationMinutes;
+  }
+}
+
+export function calculateBill(
+  startTime: Date,
+  endTime: Date,
+  hourlyRate: number,
+  method: BillingMethod,
+): {
+  durationMs: number;
+  durationMinutes: number;
+  billedMinutes: number;
+  automaticAmount: number;
+} {
+  const durationMs = Math.max(0, endTime.getTime() - startTime.getTime());
+  const durationMinutes = durationMs / 60_000;
+  const billed = billedMinutes(durationMinutes, method);
+  const automaticAmount = roundMoney((billed * hourlyRate) / 60);
+  return { durationMs, durationMinutes, billedMinutes: billed, automaticAmount };
+}
+
+export function applyAdjustments(
+  automaticAmount: number,
+  discount: number,
+  manualAdjustment: number,
+): number {
+  return roundMoney(Math.max(0, automaticAmount - discount + manualAdjustment));
+}
+
+export function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+export function formatDurationHuman(ms: number): string {
+  const totalMinutes = Math.max(0, Math.round(ms / 60_000));
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (h === 0) return `${m}m`;
+  return `${h}h ${m}m`;
+}
+
+export function paymentStatusFromAmounts(
+  finalAmount: number,
+  paidAmount: number,
+  discount: number,
+): "PAID" | "UNPAID" | "PARTIAL" | "DISCOUNTED" {
+  const pending = roundMoney(Math.max(0, finalAmount - paidAmount));
+  if (paidAmount <= 0 && finalAmount > 0) {
+    return discount > 0 && finalAmount < automaticOrFinal(finalAmount, discount)
+      ? "UNPAID"
+      : "UNPAID";
+  }
+  if (pending <= 0) {
+    return discount > 0 ? "DISCOUNTED" : "PAID";
+  }
+  if (paidAmount > 0) return "PARTIAL";
+  return "UNPAID";
+}
+
+function automaticOrFinal(finalAmount: number, discount: number) {
+  return finalAmount + discount;
+}
+
+export function derivePaymentStatus(
+  finalAmount: number,
+  paidAmount: number,
+  discount: number,
+): "PAID" | "UNPAID" | "PARTIAL" | "DISCOUNTED" {
+  const pending = roundMoney(Math.max(0, finalAmount - paidAmount));
+  if (pending <= 0 && paidAmount > 0) {
+    return discount > 0 ? "DISCOUNTED" : "PAID";
+  }
+  if (pending <= 0 && finalAmount === 0) return "PAID";
+  if (paidAmount > 0 && pending > 0) return "PARTIAL";
+  return "UNPAID";
+}

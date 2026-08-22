@@ -1,0 +1,64 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { AppShell } from "@/components/shell";
+import { useI18n } from "@/i18n/provider";
+import { useMe } from "@/hooks/use-me";
+import { api } from "@/lib/client-api";
+
+type Settings = {
+  clubName: string;
+  address?: string | null;
+  phone?: string | null;
+  currency: string;
+  defaultHourlyRate: number;
+  taxPercent: number;
+  billingMethod: string;
+  receiptFooter?: string | null;
+};
+
+export default function SettingsPage() {
+  const { t } = useI18n();
+  const { isAdmin, loading } = useMe();
+  const [form, setForm] = useState<Settings | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api<{ settings: Settings }>("/api/settings").then((d) => setForm(d.settings));
+  }, [isAdmin]);
+
+  if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
+  if (!form) return <AppShell><p>{t.common.loading}</p></AppShell>;
+
+  return (
+    <AppShell>
+      <h1 className="font-[family-name:var(--font-display)] text-3xl mb-5">{t.settings.title}</h1>
+      <div className="kpi grid md:grid-cols-2 gap-4 max-w-3xl">
+        <h2 className="md:col-span-2 font-semibold">{t.settings.club}</h2>
+        <label className="grid gap-1 text-sm">{t.settings.clubName}<input className="input" value={form.clubName} onChange={(e) => setForm({ ...form, clubName: e.target.value })} /></label>
+        <label className="grid gap-1 text-sm">{t.settings.phone}<input className="input" value={form.phone ?? ""} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
+        <label className="grid gap-1 text-sm md:col-span-2">{t.settings.address}<input className="input" value={form.address ?? ""} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
+        <label className="grid gap-1 text-sm">{t.settings.currency}<input className="input" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })} /></label>
+        <label className="grid gap-1 text-sm">{t.settings.defaultRate}<input className="input" type="number" value={form.defaultHourlyRate} onChange={(e) => setForm({ ...form, defaultHourlyRate: Number(e.target.value) })} /></label>
+        <h2 className="md:col-span-2 font-semibold mt-2">{t.settings.billing}</h2>
+        <label className="grid gap-1 text-sm">{t.settings.billingMethod}
+          <select className="input" value={form.billingMethod} onChange={(e) => setForm({ ...form, billingMethod: e.target.value })}>
+            <option value="PER_MINUTE">{t.settings.perMinute}</option>
+            <option value="PER_15">{t.settings.per15}</option>
+            <option value="PER_30">{t.settings.per30}</option>
+            <option value="PER_HOUR">{t.settings.perHour}</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm">{t.settings.tax}<input className="input" type="number" value={form.taxPercent} onChange={(e) => setForm({ ...form, taxPercent: Number(e.target.value) })} /></label>
+        <label className="grid gap-1 text-sm md:col-span-2">{t.settings.receiptFooter}<textarea className="input" value={form.receiptFooter ?? ""} onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })} /></label>
+        <button className="btn btn-gold md:col-span-2" onClick={async () => {
+          await api("/api/settings", { method: "PATCH", body: JSON.stringify(form) });
+          setSaved(true);
+          setTimeout(() => setSaved(false), 2000);
+        }}>{saved ? t.settings.saved : t.settings.save}</button>
+        <a className="btn btn-felt text-center" href="/api/backup" download="snooker-backup.json">Database backup (JSON)</a>
+      </div>
+    </AppShell>
+  );
+}

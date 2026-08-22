@@ -1,26 +1,195 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --felt: #0f4d2a;
+  --felt-deep: #08351c;
+  --gold: #d4af37;
+  --gold-soft: #f0d77a;
+  --crimson: #c8102e;
+  --cream: #f6f1e6;
+  --wood: #3b2414;
+  --ink: #122117;
+  --muted: #5b6b60;
+  --line: rgba(18, 33, 23, 0.12);
+  --card: #fffdf8;
+  --bg: #efe6d4;
+  --shadow: 0 18px 50px rgba(12, 40, 24, 0.12);
+  --rail: #10261a;
+}
+
+.dark {
+  --felt: #148a4a;
+  --felt-deep: #07150d;
+  --gold: #e4c76b;
+  --gold-soft: #ffe9a3;
+  --crimson: #ff3b57;
+  --cream: #e8f5ec;
+  --wood: #1a100a;
+  --ink: #e8f5ec;
+  --muted: #9ab09f;
+  --line: rgba(232, 245, 236, 0.1);
+  --card: #102016;
+  --bg: #070d09;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  --rail: #06140c;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-felt: var(--felt);
+  --color-gold: var(--gold);
+  --color-crimson: var(--crimson);
+  --color-cream: var(--cream);
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+* { box-sizing: border-box; }
+
+html, body {
+  min-height: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  margin: 0;
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(212, 175, 55, 0.12), transparent 50%),
+    radial-gradient(900px 400px at 100% 0%, rgba(15, 77, 42, 0.18), transparent 45%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans), "Noto Nastaliq Urdu", system-ui, sans-serif;
+}
+
+.felt-panel {
+  background:
+    linear-gradient(180deg, rgba(255,255,255,0.06), transparent 30%),
+    repeating-linear-gradient(90deg, rgba(0,0,0,0.03) 0 1px, transparent 1px 8px),
+    linear-gradient(160deg, var(--felt) 0%, var(--felt-deep) 100%);
+  box-shadow: inset 0 0 0 6px #7a1f12, inset 0 0 0 10px #d4af37, var(--shadow);
+}
+
+.ball {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+  box-shadow: inset -2px -2px 4px rgba(0,0,0,0.25);
+}
+
+.kpi {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow);
+}
+
+.btn {
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  min-height: 42px;
+}
+
+.btn-gold {
+  background: linear-gradient(180deg, var(--gold-soft), var(--gold));
+  color: #1a1408;
+}
+
+.btn-felt {
+  background: var(--felt);
+  color: #f6f1e6;
+}
+
+.btn-danger {
+  background: var(--crimson);
+  color: white;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.input, select, textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--card) 80%, white);
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-family: inherit;
+}
+
+.table-wrap {
+  overflow: auto;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+table.data th, table.data td {
+  padding: 12px 14px;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+table.data th {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 16, 10, 0.55);
+  display: grid;
+  place-items: center;
+  z-index: 50;
+  padding: 16px;
+}
+
+.modal {
+  width: min(560px, 100%);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 20px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  max-height: min(90vh, 100dvh);
+  overflow: auto;
+}
+
+@media (max-width: 640px) {
+  h1 {
+    font-size: 1.6rem;
+    line-height: 1.2;
+  }
+
+  .kpi {
+    padding: 14px;
+  }
+
+  table.data th,
+  table.data td {
+    padding: 10px 12px;
+  }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
 }
