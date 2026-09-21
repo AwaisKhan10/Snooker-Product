@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
+import { downloadDemoCsv } from "@/lib/demo-store";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import * as XLSX from "xlsx";
@@ -81,7 +82,7 @@ export default function HistoryPage() {
         <div className="flex gap-2">
           <button className="btn btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</button>
           <button className="btn btn-gold" onClick={excel}>{t.reports.exportExcel}</button>
-          <a className="btn btn-felt" href="/api/export?preset=month&format=csv">{t.reports.exportCsv}</a>
+          <button type="button" className="btn btn-felt" onClick={downloadDemoCsv}>{t.reports.exportCsv}</button>
         </div>
       </div>
       <div className="flex flex-wrap gap-2 mb-4">

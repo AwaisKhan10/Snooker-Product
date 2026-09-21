@@ -1,18 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { readDemoUser, type DemoUser } from "@/lib/demo-store";
 
-export type Me = { id: string; name: string; email: string; role: "ADMIN" | "STAFF" };
+export type Me = DemoUser;
 
 export function useMe() {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : { user: null }))
-      .then((d) => setMe(d.user))
-      .finally(() => setLoading(false));
+    setMe(readDemoUser());
+    setLoading(false);
   }, []);
 
   return { me, loading, isAdmin: me?.role === "ADMIN" };

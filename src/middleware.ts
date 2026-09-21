@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jwtVerify } from "jose";
 
-const PUBLIC = ["/login", "/api/auth/login"];
+const DEMO_COOKIE = "sc_demo";
 
-export async function middleware(req: NextRequest) {
+const PUBLIC = ["/login"];
+
+export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (
     pathname.startsWith("/_next") ||
@@ -13,17 +14,7 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = req.cookies.get("sc_session")?.value;
-  const secret = process.env.AUTH_SECRET;
-  let authed = false;
-  if (token && secret) {
-    try {
-      await jwtVerify(token, new TextEncoder().encode(secret));
-      authed = true;
-    } catch {
-      authed = false;
-    }
-  }
+  const authed = req.cookies.get(DEMO_COOKIE)?.value === "1";
 
   if (pathname === "/login") {
     if (authed) return NextResponse.redirect(new URL("/", req.url));
@@ -33,9 +24,6 @@ export async function middleware(req: NextRequest) {
   if (PUBLIC.some((p) => pathname.startsWith(p))) return NextResponse.next();
 
   if (!authed) {
-    if (pathname.startsWith("/api")) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
     return NextResponse.redirect(new URL("/login", req.url));
   }
 

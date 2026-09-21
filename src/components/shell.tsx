@@ -25,6 +25,7 @@ import { useTheme } from "@/components/theme";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/format";
+import { clearDemoSession } from "@/lib/demo-store";
 
 const links = [
   { href: "/", key: "dashboard", icon: LayoutDashboard, admin: false },
@@ -64,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [menuOpen]);
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    clearDemoSession();
     router.push("/login");
     router.refresh();
   }

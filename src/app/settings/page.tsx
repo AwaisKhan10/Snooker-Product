@@ -5,6 +5,7 @@ import { AppShell } from "@/components/shell";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
+import { downloadDemoBackup } from "@/lib/demo-store";
 
 type Settings = {
   clubName: string;
@@ -57,7 +58,7 @@ export default function SettingsPage() {
           setSaved(true);
           setTimeout(() => setSaved(false), 2000);
         }}>{saved ? t.settings.saved : t.settings.save}</button>
-        <a className="btn btn-felt text-center" href="/api/backup" download="snooker-backup.json">Database backup (JSON)</a>
+        <button type="button" className="btn btn-felt text-center" onClick={downloadDemoBackup}>Database backup (JSON)</button>
       </div>
     </AppShell>
   );

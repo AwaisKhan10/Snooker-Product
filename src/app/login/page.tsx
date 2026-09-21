@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CircleDot } from "lucide-react";
 import { useI18n } from "@/i18n/provider";
+import { demoLogin, persistDemoSession } from "@/lib/demo-store";
 
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
@@ -17,18 +18,15 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     setError("");
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
-    setLoading(false);
-    if (!res.ok) {
+    try {
+      persistDemoSession(demoLogin(email, password));
+      router.push("/");
+      router.refresh();
+    } catch {
       setError(t.login.error);
-      return;
+    } finally {
+      setLoading(false);
     }
-    router.push("/");
-    router.refresh();
   }
 
   return (
