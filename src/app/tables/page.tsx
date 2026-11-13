@@ -7,6 +7,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
+import { SelectField } from "@/components/select-field";
 
 type Table = {
   id: string;
@@ -69,10 +70,10 @@ export default function TablesPage() {
           <input className="input" placeholder={t.table.name} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <input className="input" placeholder={t.table.type} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
           <input className="input" type="number" placeholder={t.table.hourlyRate} value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })} />
-          <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+          <SelectField value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
             <option value="AVAILABLE">{t.table.available}</option>
             <option value="MAINTENANCE">{t.table.maintenance}</option>
-          </select>
+          </SelectField>
           <button className="btn btn-gold" onClick={save}>{editing ? t.common.save : t.table.add}</button>
         </div>
       )}

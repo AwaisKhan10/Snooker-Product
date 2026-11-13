@@ -10,7 +10,7 @@ import { api } from "@/lib/client-api";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import type { DatePreset } from "@/lib/dates";
-import * as XLSX from "xlsx";
+import { downloadXlsx } from "@/lib/excel";
 
 type Report = {
   totals: {
@@ -65,10 +65,10 @@ function ReportsInner() {
 
   function excel() {
     if (!report) return;
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.daily), "Daily");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(report.tables), "Tables");
-    XLSX.writeFile(wb, `snooker-${preset}-report.xlsx`);
+    void downloadXlsx(`snooker-${preset}-report.xlsx`, [
+      { name: "Daily", rows: report.daily },
+      { name: "Tables", rows: report.tables },
+    ]);
   }
 
   return (

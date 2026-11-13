@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { downloadDemoBackup } from "@/lib/demo-store";
+import { SelectField } from "@/components/select-field";
 
 type Settings = {
   clubName: string;
@@ -44,12 +45,12 @@ export default function SettingsPage() {
         <label className="grid gap-1 text-sm">{t.settings.defaultRate}<input className="input" type="number" value={form.defaultHourlyRate} onChange={(e) => setForm({ ...form, defaultHourlyRate: Number(e.target.value) })} /></label>
         <h2 className="md:col-span-2 font-semibold mt-2">{t.settings.billing}</h2>
         <label className="grid gap-1 text-sm">{t.settings.billingMethod}
-          <select className="input" value={form.billingMethod} onChange={(e) => setForm({ ...form, billingMethod: e.target.value })}>
+          <SelectField value={form.billingMethod} onChange={(e) => setForm({ ...form, billingMethod: e.target.value })}>
             <option value="PER_MINUTE">{t.settings.perMinute}</option>
             <option value="PER_15">{t.settings.per15}</option>
             <option value="PER_30">{t.settings.per30}</option>
             <option value="PER_HOUR">{t.settings.perHour}</option>
-          </select>
+          </SelectField>
         </label>
         <label className="grid gap-1 text-sm">{t.settings.tax}<input className="input" type="number" value={form.taxPercent} onChange={(e) => setForm({ ...form, taxPercent: Number(e.target.value) })} /></label>
         <label className="grid gap-1 text-sm md:col-span-2">{t.settings.receiptFooter}<textarea className="input" value={form.receiptFooter ?? ""} onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })} /></label>

@@ -1,21 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
 import { applyAdjustments, calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { api } from "@/lib/client-api";
 import { useI18n } from "@/i18n/provider";
+import { SelectField } from "@/components/select-field";
+import { Snackbar, type SnackbarState } from "@/components/snackbar";
 
 type Customer = { id: string; name: string; phone?: string | null };
 type Product = { id: string; name: string; price: number };
+type SaleLine = { id?: string; total: number; quantity?: number; product?: { name: string } | null };
 type SessionLite = {
   id: string;
   tableId?: string;
   startTime: string;
   hourlyRate: number;
   customer?: { name: string } | null;
-  sales?: Array<{ total: number; product?: { name: string }; quantity?: number }>;
+  sales?: SaleLine[];
 };
 
 export function StartModal({
@@ -40,6 +43,9 @@ export function StartModal({
 
   useEffect(() => {
     if (!open) return;
+    setCustomerId("");
+    setName("");
+    setPhone("");
     api<{ customers: Customer[] }>("/api/customers").then((d) => setCustomers(d.customers));
   }, [open]);
 
@@ -71,12 +77,12 @@ export function StartModal({
         <h3 className="text-xl font-bold mb-4">{t.session.startSession} · {tableName}</h3>
         <label className="grid gap-1 text-sm mb-3">
           {t.session.selectCustomer}
-          <select className="input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+          <SelectField value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
             <option value="">{t.session.walkIn}</option>
             {customers.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
-          </select>
+          </SelectField>
         </label>
         {!customerId && (
           <div className="grid gap-3 mb-3">
@@ -115,39 +121,104 @@ export function StopModal({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
+  const [sales, setSales] = useState<SaleLine[]>([]);
+  const [manualName, setManualName] = useState("");
+  const [manualPrice, setManualPrice] = useState("");
+  const [manualQty, setManualQty] = useState(1);
+  const [adding, setAdding] = useState(false);
+  const [snack, setSnack] = useState<SnackbarState>(null);
+  const paidTouched = useRef(false);
+
+  function showSnack(message: string) {
+    setSnack({ message, id: Date.now() });
+  }
+
+  function itemAddedLabel(name: string) {
+    return t.session.itemAdded.replace("{name}", name);
+  }
+
+  async function refreshSales(sessionId: string) {
+    const d = await api<{ sessions: SessionLite[] }>("/api/sessions?status=ACTIVE");
+    const live = d.sessions.find((s) => s.id === sessionId);
+    setSales(live?.sales ?? []);
+    return live;
+  }
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !session) return;
+    paidTouched.current = false;
+    setDiscount(0);
+    setReason("");
+    setManualName("");
+    setManualPrice("");
+    setManualQty(1);
+    setSales(session.sales ?? []);
     const id = setInterval(() => setNow(new Date()), 1000);
     api<{ products: Product[] }>("/api/products").then((d) => setProducts(d.products));
+    refreshSales(session.id);
     return () => clearInterval(id);
-  }, [open]);
+  }, [open, session?.id]);
 
-  const extras = session?.sales?.reduce((s, x) => s + x.total, 0) ?? 0;
   const calc = useMemo(() => {
     if (!session) return null;
     return calculateBill(new Date(session.startTime), now, session.hourlyRate, method);
   }, [session, now, method]);
 
-  useEffect(() => {
-    if (!open || !session) return;
-    const opening = calculateBill(new Date(session.startTime), new Date(), session.hourlyRate, method);
-    const extra = session.sales?.reduce((s, x) => s + x.total, 0) ?? 0;
-    setDiscount(0);
-    setReason("");
-    setPaid(opening.automaticAmount + extra);
-  }, [open, session?.id, method]);
+  const extras = useMemo(
+    () => sales.reduce((sum, line) => sum + Number(line.total || 0), 0),
+    [sales],
+  );
 
-  if (!open || !session || !calc) return null;
-  const finalAmount = applyAdjustments(calc.automaticAmount, discount, 0) + extras;
+  const finalAmount = calc ? applyAdjustments(calc.automaticAmount, discount, 0) + extras : 0;
   const remaining = Math.max(0, finalAmount - paid);
 
-  async function addProduct(productId: string) {
-    await api("/api/products/sell", {
-      method: "POST",
-      body: JSON.stringify({ productId, sessionId: session!.id, quantity: 1 }),
-    });
-    onDone(null);
+  useEffect(() => {
+    if (!open || !calc) return;
+    if (!paidTouched.current) setPaid(finalAmount);
+  }, [open, finalAmount, calc]);
+
+  if (!open || !session || !calc) return null;
+
+  async function addCatalogProduct(product: Product) {
+    setAdding(true);
+    try {
+      await api("/api/products/sell", {
+        method: "POST",
+        body: JSON.stringify({ productId: product.id, sessionId: session!.id, quantity: 1 }),
+      });
+      await refreshSales(session!.id);
+      showSnack(itemAddedLabel(product.name));
+      onDone(null);
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function addManualItem() {
+    const name = manualName.trim();
+    const price = Number(manualPrice);
+    const quantity = Math.max(1, Number(manualQty) || 1);
+    if (!name || !Number.isFinite(price) || price < 0) return;
+    setAdding(true);
+    try {
+      await api("/api/products/sell", {
+        method: "POST",
+        body: JSON.stringify({
+          sessionId: session!.id,
+          quantity,
+          manualName: name,
+          manualPrice: price,
+        }),
+      });
+      setManualName("");
+      setManualPrice("");
+      setManualQty(1);
+      await refreshSales(session!.id);
+      showSnack(itemAddedLabel(name));
+      onDone(null);
+    } finally {
+      setAdding(false);
+    }
   }
 
   async function close() {
@@ -183,22 +254,79 @@ export function StopModal({
         </div>
         <label className="grid gap-1 text-sm mb-3">
           {t.session.discount}
-          <input className="input" type="number" value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+          <input className="input" type="number" min={0} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
         </label>
         <label className="grid gap-1 text-sm mb-3">
           {t.session.reason}
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Customer discount" />
         </label>
+
         <div className="mb-3">
-          <div className="text-sm mb-2">{t.session.products}</div>
-          <div className="flex flex-wrap gap-2">
+          <div className="text-sm mb-2 font-medium">{t.session.products}</div>
+          <div className="flex flex-wrap gap-2 mb-3">
             {products.map((p) => (
-              <button key={p.id} className="btn btn-ghost" onClick={() => addProduct(p.id)}>
+              <button key={p.id} type="button" className="btn btn-ghost" disabled={adding} onClick={() => addCatalogProduct(p)}>
                 {p.name} {money(p.price, currency)}
               </button>
             ))}
           </div>
+
+          <div className="kpi grid gap-2 mb-3">
+            <div className="text-sm font-medium">{t.session.addManual}</div>
+            <div className="grid sm:grid-cols-[1fr_7rem_5rem_auto] gap-2">
+              <input
+                className="input"
+                placeholder={t.session.itemName}
+                value={manualName}
+                onChange={(e) => setManualName(e.target.value)}
+              />
+              <input
+                className="input"
+                type="number"
+                min={0}
+                step="1"
+                placeholder={t.session.itemPrice}
+                value={manualPrice}
+                onChange={(e) => setManualPrice(e.target.value)}
+              />
+              <input
+                className="input"
+                type="number"
+                min={1}
+                placeholder={t.session.qty}
+                value={manualQty}
+                onChange={(e) => setManualQty(Number(e.target.value))}
+              />
+              <button type="button" className="btn btn-felt" disabled={adding || !manualName.trim() || manualPrice === ""} onClick={addManualItem}>
+                {t.session.addItem}
+              </button>
+            </div>
+          </div>
+
+          {sales.length > 0 && (
+            <div className="table-wrap mb-1">
+              <table className="data text-sm">
+                <thead>
+                  <tr>
+                    <th>{t.session.itemName}</th>
+                    <th>{t.session.qty}</th>
+                    <th>{t.session.itemPrice}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sales.map((line, i) => (
+                    <tr key={line.id ?? `${line.product?.name}-${i}`}>
+                      <td>{line.product?.name ?? "Item"}</td>
+                      <td>{line.quantity ?? 1}</td>
+                      <td>{money(line.total, currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
+
         <div className="grid grid-cols-2 gap-3 mb-3 text-sm">
           <div>{t.session.snookerCharges}: {money(calc.automaticAmount, currency)}</div>
           <div>{t.session.products}: {money(extras, currency)}</div>
@@ -207,13 +335,23 @@ export function StopModal({
         </div>
         <label className="grid gap-1 text-sm mb-4">
           {t.session.paid}
-          <input className="input" type="number" value={paid} onChange={(e) => setPaid(Number(e.target.value))} />
+          <input
+            className="input"
+            type="number"
+            min={0}
+            value={paid}
+            onChange={(e) => {
+              paidTouched.current = true;
+              setPaid(Number(e.target.value));
+            }}
+          />
         </label>
         <div className="flex gap-2 justify-end">
           <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
           <button className="btn btn-danger" disabled={busy} onClick={close}>{t.session.close}</button>
         </div>
       </div>
+      <Snackbar snack={snack} onClose={() => setSnack(null)} />
     </div>
   );
 }

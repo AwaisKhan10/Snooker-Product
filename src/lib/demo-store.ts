@@ -129,13 +129,13 @@ function seed(): Store {
     createdAt: iso(shift(25 - i, 11)),
   }));
 
-  const rates = [600, 700, 600, 600, 650, 600];
-  const tables: Table[] = [1, 2, 3, 4, 5, 6].map((n, i) => ({
+  const rates = [600, 700, 600, 650];
+  const tables: Table[] = [1, 2, 3, 4].map((n, i) => ({
     id: `tbl-${n}`,
     name: `Table ${n}`,
     type: n <= 2 ? "Premium" : "Standard",
     hourlyRate: rates[i],
-    status: n === 6 ? "MAINTENANCE" : "AVAILABLE",
+    status: "AVAILABLE",
     notes: null,
     sortOrder: n,
   }));
@@ -162,7 +162,7 @@ function seed(): Store {
   for (let day = 20; day >= 0; day--) {
     const count = day === 0 ? 5 : 3 + (day % 3);
     for (let i = 0; i < count; i++) {
-      const table = tables[i % 5];
+      const table = tables[i % tables.length];
       const customer = customers[(day + i) % customers.length];
       const minutes = 45 + ((day + i) * 13) % 80;
       const start = shift(day, 14 + (i * 2) % 7, (i * 11) % 50);
@@ -292,8 +292,12 @@ function load(): Store {
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
-        memory = JSON.parse(raw) as Store;
-        return memory;
+        const parsed = JSON.parse(raw) as Store;
+        // Keep club at 4 tables — refresh demo data if older seeds had more.
+        if (Array.isArray(parsed.tables) && parsed.tables.length === 4) {
+          memory = parsed;
+          return memory;
+        }
       }
     } catch {
       /* use seed */
@@ -686,16 +690,38 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ product });
   }
   if (path === "/api/products/sell" && method === "POST") {
-    const product = store.products.find((p) => p.id === body.productId);
+    const qty = Math.max(1, Number(body.quantity || 1));
+    const manualName = String(body.manualName || "").trim();
+    const manualPrice = Number(body.manualPrice);
+    let product = body.productId
+      ? store.products.find((p) => p.id === body.productId)
+      : undefined;
+
+    if (!product && manualName && Number.isFinite(manualPrice) && manualPrice >= 0) {
+      product = store.products.find((p) => p.name === manualName && p.category === "Manual");
+      if (!product) {
+        product = {
+          id: nid("prd"),
+          name: manualName,
+          price: manualPrice,
+          category: "Manual",
+          stock: 9999,
+        };
+        store.products.push(product);
+      } else {
+        product.price = manualPrice;
+      }
+    }
+
     if (!product) return fail("Product not found");
-    const qty = Number(body.quantity || 1);
+    const unitPrice = manualName && Number.isFinite(manualPrice) ? manualPrice : product.price;
     const sale: Sale = {
       id: nid("sale"),
       productId: product.id,
       sessionId: body.sessionId ? String(body.sessionId) : null,
       quantity: qty,
-      unitPrice: product.price,
-      total: product.price * qty,
+      unitPrice,
+      total: unitPrice * qty,
       product: { name: product.name },
     };
     store.sales.push(sale);

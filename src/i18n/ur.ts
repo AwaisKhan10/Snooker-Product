@@ -94,6 +94,12 @@ export const ur: Dictionary = {
     notes: "نوٹس",
     products: "کھانا / ڈرنکس",
     snookerCharges: "سنوکر چارجز",
+    addManual: "آئٹم دستی شامل کریں",
+    itemName: "آئٹم کا نام",
+    itemPrice: "قیمت",
+    qty: "تعداد",
+    addItem: "شامل کریں",
+    itemAdded: "{name} شامل ہو گیا",
   },
   payment: {
     paid: "ادا شدہ",

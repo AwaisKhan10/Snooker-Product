@@ -5,6 +5,7 @@ import { AppShell } from "@/components/shell";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
+import { SelectField } from "@/components/select-field";
 
 type Staff = { id: string; name: string; email: string; role: string; active: boolean };
 
@@ -27,10 +28,10 @@ export default function StaffPage() {
         <input className="input" placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <input className="input" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
         <input className="input" placeholder={t.staff.password} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-        <select className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+        <SelectField value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
           <option value="STAFF">{t.staff.cashier}</option>
           <option value="ADMIN">{t.staff.admin}</option>
-        </select>
+        </SelectField>
         <button className="btn btn-gold" onClick={async () => { await api("/api/staff", { method: "POST", body: JSON.stringify(form) }); load(); }}>{t.staff.add}</button>
       </div>
       <div className="table-wrap">

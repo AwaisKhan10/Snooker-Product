@@ -92,6 +92,12 @@ export const en = {
     notes: "Notes",
     products: "Food / Drinks",
     snookerCharges: "Snooker Charges",
+    addManual: "Add item manually",
+    itemName: "Item name",
+    itemPrice: "Price",
+    qty: "Qty",
+    addItem: "Add",
+    itemAdded: "{name} added",
   },
   payment: {
     paid: "Paid",

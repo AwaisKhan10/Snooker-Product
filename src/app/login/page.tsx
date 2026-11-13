@@ -2,15 +2,17 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CircleDot } from "lucide-react";
+import { CircleDot, Eye, EyeOff } from "lucide-react";
 import { useI18n } from "@/i18n/provider";
 import { demoLogin, persistDemoSession } from "@/lib/demo-store";
+import { SelectField } from "@/components/select-field";
 
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
   const router = useRouter();
   const [email, setEmail] = useState("admin@snooker.club");
   const [password, setPassword] = useState("admin123");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -56,23 +58,52 @@ export default function LoginPage() {
       </section>
       <section className="grid place-items-center p-4 sm:p-6">
         <form onSubmit={onSubmit} className="w-full max-w-md kpi">
-          <div className="mb-6 flex items-center justify-between">
+          <div className="mb-6 flex items-center justify-between gap-3">
             <div>
               <h2 className="text-2xl font-bold">{t.login.title}</h2>
               <p className="text-sm" style={{ color: "var(--muted)" }}>{t.login.subtitle}</p>
             </div>
-            <select className="input !w-auto" value={locale} onChange={(e) => setLocale(e.target.value as "en" | "ur")}>
+            <SelectField
+              autoWidth
+              className="!w-auto !min-h-10 !py-2"
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as "en" | "ur")}
+              aria-label={t.common.language}
+            >
               <option value="en">EN</option>
               <option value="ur">اردو</option>
-            </select>
+            </SelectField>
           </div>
           <label className="grid gap-1 mb-3 text-sm">
             {t.login.email}
-            <input className="input" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              className="input"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
           </label>
           <label className="grid gap-1 mb-4 text-sm">
             {t.login.password}
-            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <div className="password-field">
+              <input
+                className="input"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </label>
           {error && <p className="mb-3 text-sm text-[#c8102e]">{error}</p>}
           <button className="btn btn-gold w-full" disabled={loading}>

@@ -7,6 +7,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
+import { SelectField } from "@/components/select-field";
 
 const CATS = ["ELECTRICITY", "RENT", "STAFF_SALARY", "MAINTENANCE", "TEA_DRINKS", "EQUIPMENT", "OTHER"] as const;
 
@@ -38,9 +39,9 @@ export default function ExpensesPage() {
     <AppShell>
       <h1 className="font-[family-name:var(--font-display)] text-3xl mb-5">{t.expense.title}</h1>
       <div className="kpi grid md:grid-cols-5 gap-3 mb-5">
-        <select className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+        <SelectField value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
           {CATS.map((c) => <option key={c} value={c}>{labels[c]}</option>)}
-        </select>
+        </SelectField>
         <input className="input" type="number" placeholder={t.expense.amount} value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} />
         <input className="input" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
         <input className="input" placeholder={t.expense.note} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />

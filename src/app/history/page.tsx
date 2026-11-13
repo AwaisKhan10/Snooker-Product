@@ -8,7 +8,8 @@ import { api } from "@/lib/client-api";
 import { downloadDemoCsv } from "@/lib/demo-store";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
-import * as XLSX from "xlsx";
+import { downloadXlsx } from "@/lib/excel";
+import { SelectField } from "@/components/select-field";
 
 type Session = {
   id: string;
@@ -57,22 +58,22 @@ export default function HistoryPage() {
   useEffect(() => { load(); }, [preset, payment, q]);
 
   function excel() {
-    const ws = XLSX.utils.json_to_sheet(
-      sessions.map((s) => ({
-        Date: format(new Date(s.endTime || s.startTime), "dd MMM yyyy"),
-        Table: s.table.name,
-        Customer: s.customer?.name ?? "Walk-in",
-        Start: format(new Date(s.startTime), "hh:mm a"),
-        End: s.endTime ? format(new Date(s.endTime), "hh:mm a") : "",
-        Duration: formatDurationHuman(s.durationMs),
-        AutoBill: s.automaticAmount,
-        FinalBill: s.finalAmount,
-        Payment: s.paymentStatus,
-      })),
-    );
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Sessions");
-    XLSX.writeFile(wb, "session-history.xlsx");
+    void downloadXlsx("session-history.xlsx", [
+      {
+        name: "Sessions",
+        rows: sessions.map((s) => ({
+          Date: format(new Date(s.endTime || s.startTime), "dd MMM yyyy"),
+          Table: s.table.name,
+          Customer: s.customer?.name ?? "Walk-in",
+          Start: format(new Date(s.startTime), "hh:mm a"),
+          End: s.endTime ? format(new Date(s.endTime), "hh:mm a") : "",
+          Duration: formatDurationHuman(s.durationMs),
+          AutoBill: s.automaticAmount,
+          FinalBill: s.finalAmount,
+          Payment: s.paymentStatus,
+        })),
+      },
+    ]);
   }
 
   return (
@@ -92,13 +93,13 @@ export default function HistoryPage() {
           </button>
         ))}
         <input className="input !w-48" placeholder={t.common.search} value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="input !w-40" value={payment} onChange={(e) => setPayment(e.target.value)}>
+        <SelectField autoWidth className="!w-40" value={payment} onChange={(e) => setPayment(e.target.value)}>
           <option value="">{t.session.paymentStatus}</option>
           <option value="PAID">{t.payment.paid}</option>
           <option value="UNPAID">{t.payment.unpaid}</option>
           <option value="PARTIAL">{t.payment.partial}</option>
           <option value="DISCOUNTED">{t.payment.discounted}</option>
-        </select>
+        </SelectField>
       </div>
       <div className="table-wrap">
         <table className="data">

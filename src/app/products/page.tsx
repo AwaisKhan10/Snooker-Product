@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
+import { SelectField } from "@/components/select-field";
 
 type Product = { id: string; name: string; price: number; category: string; stock: number };
 type Session = { id: string; table: { name: string }; customer?: { name: string } | null; status: string };
@@ -38,12 +39,12 @@ export default function ProductsPage() {
       )}
       <label className="grid gap-1 text-sm mb-4 max-w-sm">
         {t.nav.activeSessions}
-        <select className="input" value={sessionId} onChange={(e) => setSessionId(e.target.value)}>
+        <SelectField value={sessionId} onChange={(e) => setSessionId(e.target.value)}>
           <option value="">—</option>
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>{s.table.name} · {s.customer?.name ?? "Walk-in"}</option>
           ))}
-        </select>
+        </SelectField>
       </label>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {products.map((p) => (

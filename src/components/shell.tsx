@@ -26,6 +26,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/format";
 import { clearDemoSession } from "@/lib/demo-store";
+import { SelectField } from "@/components/select-field";
 
 const links = [
   { href: "/", key: "dashboard", icon: LayoutDashboard, admin: false },
@@ -165,14 +166,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <select
-              className="input !w-auto !min-h-10 !py-2"
+            <SelectField
+              autoWidth
+              className="!w-auto !min-h-10 !py-2"
               value={locale}
               onChange={(e) => setLocale(e.target.value as "en" | "ur")}
+              aria-label={t.common.language}
             >
               <option value="en">{t.common.english}</option>
               <option value="ur">{t.common.urdu}</option>
-            </select>
+            </SelectField>
             <button
               className="btn btn-ghost !min-h-10"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}

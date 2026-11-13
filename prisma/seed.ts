@@ -57,9 +57,9 @@ async function main() {
     },
   });
 
-  const rates = [600, 700, 600, 600, 650, 600];
+  const rates = [600, 700, 600, 650];
   const tables = await Promise.all(
-    [1, 2, 3, 4, 5, 6].map((n, i) =>
+    [1, 2, 3, 4].map((n, i) =>
       db.snookerTable.create({
         data: {
           name: `Table ${n}`,
