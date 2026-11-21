@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
-import { applyAdjustments, calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
+import { applyAdjustments, calculateBill, formatDuration, roundMoney, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { api } from "@/lib/client-api";
 import { useI18n } from "@/i18n/provider";
@@ -329,7 +329,23 @@ export function StopModal({
     }
   }
 
+  function setPaidAmount(value: number) {
+    paidTouched.current = true;
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(finalAmount, roundMoney(value))) : 0;
+    setPaid(next);
+  }
+
   async function close() {
+    const payNow = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
+    const left = Math.max(0, roundMoney(finalAmount - payNow));
+    if (left > 0) {
+      const ok = confirm(
+        t.session.confirmQarza
+          .replace("{paid}", money(payNow, currency))
+          .replace("{pending}", money(left, currency)),
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       const res = await api<{ session: unknown }>("/api/sessions", {
@@ -338,14 +354,13 @@ export function StopModal({
           action: "close",
           sessionId: session!.id,
           discount,
-          paidAmount: paid,
+          paidAmount: payNow,
           paymentMethod: payMethod,
           adjustmentReason: reason,
           customerName: closeCustomerName.trim() || undefined,
           customerPhone: closeCustomerPhone.trim() || undefined,
         }),
       });
-      const left = Math.max(0, finalAmount - paid);
       toast(left > 0 ? t.session.sentToQarza : t.common.saved);
       onDone(res.session);
       onClose();
@@ -466,31 +481,61 @@ export function StopModal({
         <div className="grid grid-cols-2 gap-3 mb-3 text-sm">
           <div>{t.session.snookerCharges}: {money(calc.automaticAmount, currency)}</div>
           <div>{t.session.products}: {money(extras, currency)}</div>
-          <div className="font-bold">{t.session.final}: {money(finalAmount, currency)}</div>
-          <div>{t.session.remaining}: {money(remaining, currency)}</div>
         </div>
-        <label className="grid gap-1 text-sm mb-3">
-          {t.session.paid}
-          <input
-            className="input"
-            type="number"
-            min={0}
-            value={paid}
-            onChange={(e) => {
-              paidTouched.current = true;
-              setPaid(Number(e.target.value));
-            }}
-          />
-        </label>
-        {remaining > 0 && (
-          <p className="text-sm mb-3 text-[#d4af37]">
-            {t.session.qarzaHint.replace("{amount}", money(remaining, currency))}
-          </p>
-        )}
-        {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
+
+        <div className="kpi grid gap-3 mb-3">
+          <div className="grid grid-cols-3 gap-2 text-center text-sm">
+            <div>
+              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.final}</div>
+              <div className="text-lg font-bold mt-1">{money(finalAmount, currency)}</div>
+            </div>
+            <div>
+              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.paid}</div>
+              <div className="text-lg font-bold mt-1">{money(Math.min(paid, finalAmount), currency)}</div>
+            </div>
+            <div>
+              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.pendingQarza}</div>
+              <div className="text-lg font-bold mt-1 text-[#d4af37]">{money(remaining, currency)}</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-ghost" onClick={() => setPaidAmount(finalAmount)}>
+              {t.session.payFull}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => setPaidAmount(0)}>
+              {t.session.payNoneQarza}
+            </button>
+          </div>
+
+          <label className="grid gap-1 text-sm">
+            {t.session.paidNow}
+            <input
+              className="input"
+              type="number"
+              min={0}
+              max={finalAmount}
+              value={paid}
+              onChange={(e) => setPaidAmount(Number(e.target.value))}
+            />
+          </label>
+
+          {remaining > 0 ? (
+            <p className="text-sm text-[#d4af37]">
+              {t.session.qarzaHint.replace("{amount}", money(remaining, currency))}
+            </p>
+          ) : (
+            <p className="text-sm" style={{ color: "var(--muted)" }}>{t.session.fullyPaidHint}</p>
+          )}
+
+          {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
+        </div>
+
         <div className="flex gap-2 justify-end">
           <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
-          <LoadingButton className="btn-danger" loading={busy} onClick={close}>{t.session.close}</LoadingButton>
+          <LoadingButton className="btn-danger" loading={busy} onClick={close}>
+            {remaining > 0 ? t.session.closeWithQarza : t.session.close}
+          </LoadingButton>
         </div>
       </div>
       <Snackbar snack={snack} onClose={() => setSnack(null)} />
