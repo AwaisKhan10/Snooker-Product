@@ -85,7 +85,7 @@ export const ur: Dictionary = {
     selectCustomer: "کسٹمر منتخب کریں",
     newCustomer: "نیا کسٹمر",
     autoBill: "خودکار بل",
-    discount: "ڈسکاؤنٹ",
+    discount: "ڈسکاؤنٹ (روپے)",
     adjustment: "دستی ایڈجسٹمنٹ",
     final: "حتمی رقم",
     paid: "ادا شدہ رقم",

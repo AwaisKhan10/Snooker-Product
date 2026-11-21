@@ -405,7 +405,15 @@ export function StopModal({
         </div>
         <label className="grid gap-1 text-sm mb-3">
           {t.session.discount}
-          <input className="input" type="number" min={0} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+          <input
+            className="input"
+            type="number"
+            min={0}
+            step="1"
+            placeholder="e.g. 50"
+            value={discount}
+            onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+          />
         </label>
         <label className="grid gap-1 text-sm mb-3">
           {t.session.reason}

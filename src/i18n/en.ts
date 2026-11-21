@@ -83,7 +83,7 @@ export const en = {
     selectCustomer: "Select customer",
     newCustomer: "New customer",
     autoBill: "Automatic Bill",
-    discount: "Discount",
+    discount: "Discount (Rs.)",
     adjustment: "Manual Adjustment",
     final: "Final Amount",
     paid: "Paid Amount",
