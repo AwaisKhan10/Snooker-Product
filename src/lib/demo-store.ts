@@ -309,6 +309,11 @@ function normalizeStore(store: Store): Store {
     if (typeof s.pausedMs !== "number") s.pausedMs = 0;
     if (s.pausedAt === undefined) s.pausedAt = null;
   }
+  for (const table of store.tables) {
+    const open = store.sessions.some((s) => s.tableId === table.id && (s.status === "ACTIVE" || s.status === "PAUSED"));
+    if (!open && table.status === "PLAYING") table.status = "AVAILABLE";
+    if (open && table.status !== "PLAYING") table.status = "PLAYING";
+  }
   return store;
 }
 
@@ -322,6 +327,7 @@ function load(): Store {
         // Keep club at 4 tables — refresh demo data if older seeds had more.
         if (Array.isArray(parsed.tables) && parsed.tables.length === 4) {
           memory = normalizeStore(parsed);
+          persist();
           return memory;
         }
       }
@@ -402,19 +408,23 @@ function decorateSession(s: Session) {
   };
 }
 
-function dashboard() {
+function dashboard(preset: DatePreset = "today") {
   const store = load();
   const method = store.settings.billingMethod;
-  const { from, to } = rangeFromPreset("today");
+  const safePreset: DatePreset = ["today", "yesterday", "week", "month", "year"].includes(preset)
+    ? preset
+    : "today";
+  const { from, to } = rangeFromPreset(safePreset);
   const now = new Date();
   const tables = [...store.tables].sort((a, b) => a.sortOrder - b.sortOrder);
   const tableRows = tables.map((table) => {
     const active = store.sessions.find((s) => s.tableId === table.id && isOpenSession(s));
     if (!active) {
+      if (table.status === "PLAYING") table.status = "AVAILABLE";
       return {
         id: table.id,
         name: table.name,
-        status: table.status,
+        status: table.status === "MAINTENANCE" ? "MAINTENANCE" : "AVAILABLE",
         customer: null,
         startTime: null,
         durationMs: 0,
@@ -471,19 +481,21 @@ function dashboard() {
   const unpaid = store.sessions.filter(
     (s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL"),
   );
-  const week = rangeFromPreset("week");
-  const weekClosed = store.sessions.filter((s) => {
+  const chartClosed = store.sessions.filter((s) => {
     if (s.status !== "CLOSED") return false;
     const t = new Date(s.endTime ?? s.startTime);
-    return t >= week.from && t <= week.to;
+    return t >= from && t <= to;
   });
   const dailyMap = new Map<string, { revenue: number; customers: Set<string> }>();
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(week.from);
-    d.setDate(week.from.getDate() + i);
+  const dayMs = 86_400_000;
+  const days = Math.max(1, Math.min(62, Math.ceil((to.getTime() - from.getTime()) / dayMs) + 1));
+  for (let i = 0; i < days; i++) {
+    const d = new Date(from);
+    d.setDate(from.getDate() + i);
+    if (d > to) break;
     dailyMap.set(d.toISOString().slice(0, 10), { revenue: 0, customers: new Set() });
   }
-  for (const s of weekClosed) {
+  for (const s of chartClosed) {
     const key = new Date(s.endTime ?? s.startTime).toISOString().slice(0, 10);
     const row = dailyMap.get(key);
     if (!row) continue;
@@ -536,6 +548,7 @@ function dashboard() {
       revenue: [...dailyMap.entries()].map(([date, v]) => ({ date, value: v.revenue })),
       customers: [...dailyMap.entries()].map(([date, v]) => ({ date, value: v.customers.size })),
     },
+    preset: safePreset,
     currency: store.settings.currency,
     billingMethod: store.settings.billingMethod,
     clubName: store.settings.clubName,
@@ -700,7 +713,10 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   const user = currentUser();
 
-  if (path === "/api/dashboard" && method === "GET") return ok(dashboard());
+  if (path === "/api/dashboard" && method === "GET") {
+    const preset = (q.get("preset") as DatePreset) || "today";
+    return ok(dashboard(preset));
+  }
   if (path === "/api/settings" && method === "GET") return ok({ settings: store.settings });
   if (path === "/api/settings" && method === "PATCH") {
     Object.assign(store.settings, body);
@@ -850,8 +866,10 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (body.action === "start") {
       const table = store.tables.find((t) => t.id === body.tableId);
       if (!table) return fail("Table not found");
-      if (table.status === "PLAYING") return fail("Table is already in use");
       if (table.status === "MAINTENANCE") return fail("Table is under maintenance");
+      const alreadyOpen = store.sessions.find((s) => s.tableId === table.id && isOpenSession(s));
+      if (alreadyOpen) return fail("Table is already in use");
+      if (table.status === "PLAYING") table.status = "AVAILABLE";
       let customerId = body.customerId ? String(body.customerId) : null;
       if (!customerId && body.customerName) {
         const created: Customer = {
@@ -864,9 +882,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         store.customers.push(created);
         customerId = created.id;
       }
-      const start = body.startTime ? new Date(body.startTime) : new Date();
-      if (Number.isNaN(start.getTime())) return fail("Invalid start time");
-      if (start.getTime() > Date.now() + 60_000) return fail("Start time cannot be in the future");
+      let start = new Date();
+      if (body.startTime) {
+        const custom = new Date(String(body.startTime));
+        if (Number.isNaN(custom.getTime())) return fail("Invalid start time");
+        if (custom.getTime() > Date.now() + 120_000) return fail("Start time cannot be in the future");
+        // Ignore near-now values (datetime-local has no seconds) — use exact now for a live timer
+        if (Date.now() - custom.getTime() > 90_000) start = custom;
+      }
       const session: Session = {
         id: nid("ses"),
         customerId,

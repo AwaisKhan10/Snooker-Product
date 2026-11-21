@@ -7,6 +7,8 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { downloadDemoBackup } from "@/lib/demo-store";
 import { SelectField } from "@/components/select-field";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 type Settings = {
   clubName: string;
@@ -21,9 +23,11 @@ type Settings = {
 
 export default function SettingsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const { isAdmin, loading } = useMe();
   const [form, setForm] = useState<Settings | null>(null);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -54,11 +58,19 @@ export default function SettingsPage() {
         </label>
         <label className="grid gap-1 text-sm">{t.settings.tax}<input className="input" type="number" value={form.taxPercent} onChange={(e) => setForm({ ...form, taxPercent: Number(e.target.value) })} /></label>
         <label className="grid gap-1 text-sm md:col-span-2">{t.settings.receiptFooter}<textarea className="input" value={form.receiptFooter ?? ""} onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })} /></label>
-        <button className="btn btn-gold md:col-span-2" onClick={async () => {
-          await api("/api/settings", { method: "PATCH", body: JSON.stringify(form) });
-          setSaved(true);
-          setTimeout(() => setSaved(false), 2000);
-        }}>{saved ? t.settings.saved : t.settings.save}</button>
+        <LoadingButton className="btn-gold md:col-span-2" loading={saving} onClick={async () => {
+          setSaving(true);
+          try {
+            await api("/api/settings", { method: "PATCH", body: JSON.stringify(form) });
+            setSaved(true);
+            toast(t.common.saved);
+            setTimeout(() => setSaved(false), 2000);
+          } catch (e) {
+            toast(e instanceof Error ? e.message : t.common.failed);
+          } finally {
+            setSaving(false);
+          }
+        }}>{saved ? t.settings.saved : t.settings.save}</LoadingButton>
         <button type="button" className="btn btn-felt text-center" onClick={downloadDemoBackup}>Database backup (JSON)</button>
       </div>
     </AppShell>

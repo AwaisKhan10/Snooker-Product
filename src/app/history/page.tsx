@@ -11,6 +11,10 @@ import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { downloadXlsx } from "@/lib/excel";
 import { SelectField } from "@/components/select-field";
+import { PeriodSelect } from "@/components/period-select";
+import { LoadingButton } from "@/components/loading-button";
+import type { DatePreset } from "@/lib/dates";
+import { useToast } from "@/components/toast";
 
 type Session = {
   id: string;
@@ -26,12 +30,15 @@ type Session = {
 
 export default function HistoryPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currency, setCurrency] = useState("Rs.");
-  const [preset, setPreset] = useState("today");
+  const [preset, setPreset] = useState<DatePreset>("today");
   const [payment, setPayment] = useState("");
   const [q, setQ] = useState("");
   const [manualOpen, setManualOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   function range() {
     const now = new Date();
@@ -51,31 +58,42 @@ export default function HistoryPage() {
   }
 
   async function load() {
-    const { from, to } = range();
-    const params = new URLSearchParams({ status: "CLOSED", from, to, q, ...(payment ? { payment } : {}) });
-    const d = await api<{ sessions: Session[]; currency: string }>(`/api/sessions?${params}`);
-    setSessions(d.sessions);
-    setCurrency(d.currency);
+    setLoading(true);
+    try {
+      const { from, to } = range();
+      const params = new URLSearchParams({ status: "CLOSED", from, to, q, ...(payment ? { payment } : {}) });
+      const d = await api<{ sessions: Session[]; currency: string }>(`/api/sessions?${params}`);
+      setSessions(d.sessions);
+      setCurrency(d.currency);
+    } finally {
+      setLoading(false);
+    }
   }
   useEffect(() => { load(); }, [preset, payment, q]);
 
-  function excel() {
-    void downloadXlsx("session-history.xlsx", [
-      {
-        name: "Sessions",
-        rows: sessions.map((s) => ({
-          Date: format(new Date(s.endTime || s.startTime), "dd MMM yyyy"),
-          Table: s.table.name,
-          Customer: s.customer?.name ?? "Walk-in",
-          Start: format(new Date(s.startTime), "hh:mm a"),
-          End: s.endTime ? format(new Date(s.endTime), "hh:mm a") : "",
-          Duration: formatDurationHuman(s.durationMs),
-          AutoBill: s.automaticAmount,
-          FinalBill: s.finalAmount,
-          Payment: s.paymentStatus,
-        })),
-      },
-    ]);
+  async function excel() {
+    setExporting(true);
+    try {
+      await downloadXlsx("session-history.xlsx", [
+        {
+          name: "Sessions",
+          rows: sessions.map((s) => ({
+            Date: format(new Date(s.endTime || s.startTime), "dd MMM yyyy"),
+            Table: s.table.name,
+            Customer: s.customer?.name ?? "Walk-in",
+            Start: format(new Date(s.startTime), "hh:mm a"),
+            End: s.endTime ? format(new Date(s.endTime), "hh:mm a") : "",
+            Duration: formatDurationHuman(s.durationMs),
+            AutoBill: s.automaticAmount,
+            FinalBill: s.finalAmount,
+            Payment: s.paymentStatus,
+          })),
+        },
+      ]);
+      toast(t.common.saved);
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
@@ -83,18 +101,18 @@ export default function HistoryPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.sessionHistory}</h1>
         <div className="flex flex-wrap gap-2">
-          <button className="btn btn-felt" onClick={() => setManualOpen(true)}>{t.session.addPast}</button>
-          <button className="btn btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</button>
-          <button className="btn btn-gold" onClick={excel}>{t.reports.exportExcel}</button>
-          <button type="button" className="btn btn-ghost" onClick={downloadDemoCsv}>{t.reports.exportCsv}</button>
+          <LoadingButton className="btn-felt" onClick={() => setManualOpen(true)}>{t.session.addPast}</LoadingButton>
+          <LoadingButton className="btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</LoadingButton>
+          <LoadingButton className="btn-gold" loading={exporting} onClick={excel}>{t.reports.exportExcel}</LoadingButton>
+          <LoadingButton className="btn-ghost" onClick={downloadDemoCsv}>{t.reports.exportCsv}</LoadingButton>
         </div>
       </div>
-      <div className="flex flex-wrap gap-2 mb-4">
-        {(["today", "yesterday", "week", "month"] as const).map((p) => (
-          <button key={p} className={preset === p ? "btn btn-gold" : "btn btn-ghost"} onClick={() => setPreset(p)}>
-            {p === "today" ? t.reports.today : p === "yesterday" ? t.reports.yesterday : p === "week" ? t.reports.thisWeek : t.reports.thisMonth}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <PeriodSelect
+          value={preset}
+          onChange={setPreset}
+          options={["today", "yesterday", "week", "month"]}
+        />
         <input className="input !w-48" placeholder={t.common.search} value={q} onChange={(e) => setQ(e.target.value)} />
         <SelectField autoWidth className="!w-40" value={payment} onChange={(e) => setPayment(e.target.value)}>
           <option value="">{t.session.paymentStatus}</option>
@@ -103,6 +121,7 @@ export default function HistoryPage() {
           <option value="PARTIAL">{t.payment.partial}</option>
           <option value="DISCOUNTED">{t.payment.discounted}</option>
         </SelectField>
+        {loading ? <span className="btn-spinner" style={{ borderColor: "var(--muted)", borderRightColor: "transparent" }} /> : null}
       </div>
       <div className="table-wrap">
         <table className="data">

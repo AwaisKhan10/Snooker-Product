@@ -8,6 +8,8 @@ import { api } from "@/lib/client-api";
 import { useI18n } from "@/i18n/provider";
 import { SelectField } from "@/components/select-field";
 import { Snackbar, type SnackbarState } from "@/components/snackbar";
+import { LoadingButton } from "@/components/loading-button";
+import { useToast } from "@/components/toast";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { fromLocalInputValue, toLocalInputValue } from "@/lib/datetime-local";
 
@@ -72,19 +74,25 @@ export function StartModal({
   onDone: () => void;
 }) {
   const { t } = useI18n();
+  const toast = useToast();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerId, setCustomerId] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [useCustomStart, setUseCustomStart] = useState(false);
   const [startAt, setStartAt] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setCustomerId("");
     setName("");
     setPhone("");
+    setUseCustomStart(false);
     setStartAt(toLocalInputValue(new Date()));
+    setError("");
+    setBusy(false);
     api<{ customers: Customer[] }>("/api/customers").then((d) => setCustomers(d.customers));
   }, [open]);
 
@@ -92,8 +100,13 @@ export function StartModal({
 
   async function start() {
     setBusy(true);
+    setError("");
     try {
-      const parsed = fromLocalInputValue(startAt);
+      const parsed = useCustomStart ? fromLocalInputValue(startAt) : null;
+      if (useCustomStart && !parsed) {
+        setError("Invalid start time");
+        return;
+      }
       await api("/api/sessions", {
         method: "POST",
         body: JSON.stringify({
@@ -105,8 +118,11 @@ export function StartModal({
           startTime: parsed ? parsed.toISOString() : undefined,
         }),
       });
+      toast(t.common.started);
       onDone();
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusy(false);
     }
@@ -131,20 +147,33 @@ export function StartModal({
             <input className="input" placeholder={t.customer.phone} value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
         )}
-        <label className="grid gap-1 text-sm mb-1">
-          {t.session.startAt}
+        <label className="flex items-center gap-2 text-sm mb-3">
           <input
-            className="input"
-            type="datetime-local"
-            value={startAt}
-            max={toLocalInputValue(new Date())}
-            onChange={(e) => setStartAt(e.target.value)}
+            type="checkbox"
+            checked={useCustomStart}
+            onChange={(e) => {
+              setUseCustomStart(e.target.checked);
+              if (e.target.checked) setStartAt(toLocalInputValue(new Date()));
+            }}
           />
+          {t.session.startAtHint}
         </label>
-        <p className="text-xs mb-4" style={{ color: "var(--muted)" }}>{t.session.startAtHint}</p>
+        {useCustomStart && (
+          <label className="grid gap-1 text-sm mb-4">
+            {t.session.startAt}
+            <input
+              className="input"
+              type="datetime-local"
+              value={startAt}
+              max={toLocalInputValue(new Date())}
+              onChange={(e) => setStartAt(e.target.value)}
+            />
+          </label>
+        )}
+        {error && <p className="mb-3 text-sm text-[#c8102e]">{error}</p>}
         <div className="flex gap-2 justify-end">
-          <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
-          <button className="btn btn-gold" disabled={busy} onClick={start}>{t.table.start}</button>
+          <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
+          <LoadingButton className="btn-gold" loading={busy} onClick={start}>{t.table.start}</LoadingButton>
         </div>
       </div>
     </div>
@@ -167,6 +196,7 @@ export function StopModal({
   onDone: (closed: unknown) => void;
 }) {
   const { t } = useI18n();
+  const toast = useToast();
   const [now, setNow] = useState(new Date());
   const [discount, setDiscount] = useState(0);
   const [paid, setPaid] = useState(0);
@@ -309,8 +339,11 @@ export function StopModal({
           adjustmentReason: reason,
         }),
       });
+      toast(t.common.saved);
       onDone(res.session);
       onClose();
+    } catch (e) {
+      showSnack(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusy(false);
     }
@@ -373,9 +406,9 @@ export function StopModal({
                 value={manualQty}
                 onChange={(e) => setManualQty(Number(e.target.value))}
               />
-              <button type="button" className="btn btn-felt" disabled={adding || !manualName.trim() || manualPrice === ""} onClick={addManualItem}>
+              <LoadingButton className="btn-felt" loading={adding} disabled={!manualName.trim() || manualPrice === ""} onClick={addManualItem}>
                 {t.session.addItem}
-              </button>
+              </LoadingButton>
             </div>
           </div>
 
@@ -424,8 +457,8 @@ export function StopModal({
         </label>
         {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
         <div className="flex gap-2 justify-end">
-          <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
-          <button className="btn btn-danger" disabled={busy} onClick={close}>{t.session.close}</button>
+          <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
+          <LoadingButton className="btn-danger" loading={busy} onClick={close}>{t.session.close}</LoadingButton>
         </div>
       </div>
       <Snackbar snack={snack} onClose={() => setSnack(null)} />
@@ -443,6 +476,7 @@ export function ManualSessionModal({
   onDone: () => void;
 }) {
   const { t } = useI18n();
+  const toast = useToast();
   const [tables, setTables] = useState<Array<{ id: string; name: string; hourlyRate: number }>>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [tableId, setTableId] = useState("");
@@ -458,6 +492,7 @@ export function ManualSessionModal({
   const [busy, setBusy] = useState(false);
   const [currency, setCurrency] = useState("Rs.");
   const [billingMethod, setBillingMethod] = useState<BillingMethod>("PER_MINUTE");
+  const [error, setError] = useState("");
   const paidTouched = useRef(false);
 
   useEffect(() => {
@@ -474,6 +509,7 @@ export function ManualSessionModal({
     setDiscount(0);
     setPayMethod("CASH");
     setNotes("");
+    setError("");
     Promise.all([
       api<{ tables: Array<{ id: string; name: string; hourlyRate: number }> }>("/api/tables"),
       api<{ customers: Customer[] }>("/api/customers"),
@@ -505,6 +541,7 @@ export function ManualSessionModal({
   async function save() {
     if (!startDate || !endDate || !tableId) return;
     setBusy(true);
+    setError("");
     try {
       await api("/api/sessions", {
         method: "POST",
@@ -522,8 +559,11 @@ export function ManualSessionModal({
           notes: notes || undefined,
         }),
       });
+      toast(t.common.saved);
       onDone();
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusy(false);
     }
@@ -598,10 +638,11 @@ export function ManualSessionModal({
           {t.session.notes}
           <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} />
         </label>
+        {error && <p className="mb-3 text-sm text-[#c8102e]">{error}</p>}
 
         <div className="flex gap-2 justify-end">
-          <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
-          <button className="btn btn-gold" disabled={busy || !preview} onClick={save}>{t.session.addPast}</button>
+          <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
+          <LoadingButton className="btn-gold" loading={busy} disabled={!preview} onClick={save}>{t.session.addPast}</LoadingButton>
         </div>
       </div>
     </div>

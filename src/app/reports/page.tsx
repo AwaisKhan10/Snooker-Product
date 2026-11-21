@@ -6,6 +6,8 @@ import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
 import { SelectField } from "@/components/select-field";
+import { PeriodSelect } from "@/components/period-select";
+import { LoadingButton } from "@/components/loading-button";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
@@ -14,6 +16,7 @@ import { money } from "@/lib/format";
 import type { DatePreset } from "@/lib/dates";
 import { downloadXlsx } from "@/lib/excel";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
+import { useToast } from "@/components/toast";
 
 type Report = {
   totals: {
@@ -71,11 +74,14 @@ export default function ReportsPage() {
 
 function ReportsInner() {
   const { t } = useI18n();
+  const toast = useToast();
   const { isAdmin, loading } = useMe();
   const search = useSearchParams();
-  const [preset, setPreset] = useState<DatePreset>((search.get("preset") as DatePreset) || "month");
+  const [preset, setPreset] = useState<DatePreset>((search.get("preset") as DatePreset) || "today");
   const [report, setReport] = useState<Report | null>(null);
   const [methodFilter, setMethodFilter] = useState("");
+  const [loadingReport, setLoadingReport] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const p = search.get("preset") as DatePreset | null;
@@ -83,8 +89,13 @@ function ReportsInner() {
   }, [search]);
 
   async function load() {
-    const d = await api<Report>(`/api/reports?preset=${preset}`);
-    setReport(d);
+    setLoadingReport(true);
+    try {
+      const d = await api<Report>(`/api/reports?preset=${preset}`);
+      setReport(d);
+    } finally {
+      setLoadingReport(false);
+    }
   }
   useEffect(() => { if (isAdmin) load(); }, [preset, isAdmin]);
 
@@ -102,38 +113,46 @@ function ReportsInner() {
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
   const tot = report?.totals;
 
-  function excel() {
+  async function excel() {
     if (!report) return;
-    void downloadXlsx(`snooker-${preset}-report.xlsx`, [
-      { name: "Daily", rows: report.daily },
-      { name: "Tables", rows: report.tables },
-      { name: "PaymentsByMethod", rows: report.paymentByMethod },
-      {
-        name: "Debts",
-        rows: report.debts.map((d) => ({
-          Customer: d.customer?.name ?? "Walk-in",
-          Table: d.table?.name ?? "",
-          Pending: d.pendingAmount,
-          Final: d.finalAmount,
-          Paid: d.paidAmount,
-          Status: d.paymentStatus,
-        })),
-      },
-    ]);
+    setExporting(true);
+    try {
+      await downloadXlsx(`snooker-${preset}-report.xlsx`, [
+        { name: "Daily", rows: report.daily },
+        { name: "Tables", rows: report.tables },
+        { name: "PaymentsByMethod", rows: report.paymentByMethod },
+        {
+          name: "Debts",
+          rows: report.debts.map((d) => ({
+            Customer: d.customer?.name ?? "Walk-in",
+            Table: d.table?.name ?? "",
+            Pending: d.pendingAmount,
+            Final: d.finalAmount,
+            Paid: d.paidAmount,
+            Status: d.paymentStatus,
+          })),
+        },
+      ]);
+      toast(t.common.saved);
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
     <AppShell>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.reports}</h1>
-        <div className="flex flex-wrap gap-2">
-          {(["today", "week", "month", "year"] as DatePreset[]).map((p) => (
-            <button key={p} className={preset === p ? "btn btn-gold" : "btn btn-ghost"} onClick={() => setPreset(p)}>
-              {p}
-            </button>
-          ))}
-          <button className="btn btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</button>
-          <button className="btn btn-gold" onClick={excel}>{t.reports.exportExcel}</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
+          <PeriodSelect
+            value={preset}
+            onChange={setPreset}
+            options={["today", "week", "month", "year"]}
+          />
+          {loadingReport ? <span className="btn-spinner" style={{ borderColor: "var(--muted)", borderRightColor: "transparent" }} /> : null}
+          <LoadingButton className="btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</LoadingButton>
+          <LoadingButton className="btn-gold" loading={exporting} onClick={excel}>{t.reports.exportExcel}</LoadingButton>
         </div>
       </div>
 

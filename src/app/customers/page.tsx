@@ -7,6 +7,8 @@ import { api } from "@/lib/client-api";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { format } from "date-fns";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 type Row = {
   id: string;
@@ -18,9 +20,11 @@ type Row = {
 
 export default function CustomersPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [form, setForm] = useState({ name: "", phone: "", notes: "" });
+  const [saving, setSaving] = useState(false);
 
   async function load() {
     const d = await api<{ customers: Row[] }>(`/api/customers?q=${encodeURIComponent(q)}`);
@@ -36,7 +40,19 @@ export default function CustomersPage() {
         <input className="input" placeholder={t.customer.name} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <input className="input" placeholder={t.customer.phone} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
         <input className="input" placeholder={t.customer.notes} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-        <button className="btn btn-gold" onClick={async () => { await api("/api/customers", { method: "POST", body: JSON.stringify(form) }); setForm({ name: "", phone: "", notes: "" }); load(); }}>{t.customer.add}</button>
+        <LoadingButton className="btn-gold" loading={saving} onClick={async () => {
+          setSaving(true);
+          try {
+            await api("/api/customers", { method: "POST", body: JSON.stringify(form) });
+            setForm({ name: "", phone: "", notes: "" });
+            toast(t.common.added);
+            load();
+          } catch (e) {
+            toast(e instanceof Error ? e.message : t.common.failed);
+          } finally {
+            setSaving(false);
+          }
+        }}>{t.customer.add}</LoadingButton>
       </div>
       <div className="table-wrap">
         <table className="data">

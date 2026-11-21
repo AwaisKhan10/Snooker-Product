@@ -6,14 +6,18 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { SelectField } from "@/components/select-field";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 type Staff = { id: string; name: string; email: string; role: string; active: boolean };
 
 export default function StaffPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const { isAdmin, loading } = useMe();
   const [users, setUsers] = useState<Staff[]>([]);
   const [form, setForm] = useState({ name: "", email: "", password: "staff123", role: "STAFF" });
+  const [saving, setSaving] = useState(false);
 
   async function load() {
     setUsers((await api<{ users: Staff[] }>("/api/staff")).users);
@@ -32,7 +36,18 @@ export default function StaffPage() {
           <option value="STAFF">{t.staff.cashier}</option>
           <option value="ADMIN">{t.staff.admin}</option>
         </SelectField>
-        <button className="btn btn-gold" onClick={async () => { await api("/api/staff", { method: "POST", body: JSON.stringify(form) }); load(); }}>{t.staff.add}</button>
+        <LoadingButton className="btn-gold" loading={saving} onClick={async () => {
+          setSaving(true);
+          try {
+            await api("/api/staff", { method: "POST", body: JSON.stringify(form) });
+            toast(t.common.added);
+            load();
+          } catch (e) {
+            toast(e instanceof Error ? e.message : t.common.failed);
+          } finally {
+            setSaving(false);
+          }
+        }}>{t.staff.add}</LoadingButton>
       </div>
       <div className="table-wrap">
         <table className="data">

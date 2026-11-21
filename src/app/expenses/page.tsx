@@ -8,14 +8,18 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 const CATS = ["ELECTRICITY", "RENT", "STAFF_SALARY", "MAINTENANCE", "TEA_DRINKS", "EQUIPMENT", "OTHER"] as const;
 
 export default function ExpensesPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const { isAdmin, loading } = useMe();
   const [rows, setRows] = useState<Array<{ id: string; category: string; amount: number; note?: string | null; date: string; user: { name: string } }>>([]);
   const [form, setForm] = useState({ category: "ELECTRICITY", amount: 0, note: "", date: new Date().toISOString().slice(0, 10) });
+  const [saving, setSaving] = useState(false);
 
   async function load() {
     const d = await api<{ expenses: typeof rows }>("/api/expenses");
@@ -45,7 +49,18 @@ export default function ExpensesPage() {
         <input className="input" type="number" placeholder={t.expense.amount} value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} />
         <input className="input" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
         <input className="input" placeholder={t.expense.note} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
-        <button className="btn btn-gold" onClick={async () => { await api("/api/expenses", { method: "POST", body: JSON.stringify(form) }); load(); }}>{t.expense.add}</button>
+        <LoadingButton className="btn-gold" loading={saving} onClick={async () => {
+          setSaving(true);
+          try {
+            await api("/api/expenses", { method: "POST", body: JSON.stringify(form) });
+            toast(t.common.added);
+            load();
+          } catch (e) {
+            toast(e instanceof Error ? e.message : t.common.failed);
+          } finally {
+            setSaving(false);
+          }
+        }}>{t.expense.add}</LoadingButton>
       </div>
       <div className="table-wrap">
         <table className="data">

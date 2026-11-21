@@ -27,6 +27,7 @@ import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/format";
 import { clearDemoSession } from "@/lib/demo-store";
 import { SelectField } from "@/components/select-field";
+import { ToastProvider } from "@/components/toast";
 
 const links = [
   { href: "/", key: "dashboard", icon: LayoutDashboard, admin: false },
@@ -72,6 +73,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
+    <ToastProvider>
     <div className="min-h-screen lg:grid lg:grid-cols-[260px_1fr]">
       {menuOpen ? (
         <button
@@ -187,5 +189,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="p-3 sm:p-4 lg:p-6">{children}</main>
       </div>
     </div>
+    </ToastProvider>
   );
 }

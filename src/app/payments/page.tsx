@@ -8,6 +8,8 @@ import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 type Payment = {
   id: string;
@@ -42,11 +44,13 @@ function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
 
 export default function PaymentsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [amount, setAmount] = useState<Record<string, number>>({});
   const [methodById, setMethodById] = useState<Record<string, PaymentMethod>>({});
   const [filterMethod, setFilterMethod] = useState("");
+  const [receivingId, setReceivingId] = useState<string | null>(null);
 
   async function load() {
     const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
@@ -113,22 +117,31 @@ export default function PaymentsPage() {
                     value={amount[p.id] ?? p.pendingAmount}
                     onChange={(e) => setAmount({ ...amount, [p.id]: Number(e.target.value) })}
                   />
-                  <button
-                    className="btn btn-gold"
+                  <LoadingButton
+                    className="btn-gold"
+                    loading={receivingId === p.id}
                     onClick={async () => {
-                      await api("/api/payments", {
-                        method: "POST",
-                        body: JSON.stringify({
-                          sessionId: p.id,
-                          amount: amount[p.id] ?? p.pendingAmount,
-                          method: methodById[p.id] ?? "CASH",
-                        }),
-                      });
-                      load();
+                      setReceivingId(p.id);
+                      try {
+                        await api("/api/payments", {
+                          method: "POST",
+                          body: JSON.stringify({
+                            sessionId: p.id,
+                            amount: amount[p.id] ?? p.pendingAmount,
+                            method: methodById[p.id] ?? "CASH",
+                          }),
+                        });
+                        toast(t.common.paymentReceived);
+                        load();
+                      } catch (e) {
+                        toast(e instanceof Error ? e.message : t.common.failed);
+                      } finally {
+                        setReceivingId(null);
+                      }
                     }}
                   >
                     {t.payment.receive}
-                  </button>
+                  </LoadingButton>
                 </td>
               </tr>
             ))}

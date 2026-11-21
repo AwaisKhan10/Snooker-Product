@@ -8,6 +8,8 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 type Table = {
   id: string;
@@ -20,6 +22,7 @@ type Table = {
 
 export default function TablesPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const { isAdmin } = useMe();
   const [tables, setTables] = useState<Table[]>([]);
   const [form, setForm] = useState({ name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" });
@@ -27,6 +30,8 @@ export default function TablesPage() {
   const [startFor, setStartFor] = useState<Table | null>(null);
   const [currency, setCurrency] = useState("Rs.");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function load() {
     const d = await api<{ tables: Table[] }>("/api/tables");
@@ -37,25 +42,40 @@ export default function TablesPage() {
   useEffect(() => { load(); }, []);
 
   async function save() {
-    if (editing) {
-      await api(`/api/tables/${editing}`, { method: "PATCH", body: JSON.stringify(form) });
-    } else {
-      await api("/api/tables", { method: "POST", body: JSON.stringify(form) });
+    setSaving(true);
+    try {
+      if (editing) {
+        await api(`/api/tables/${editing}`, { method: "PATCH", body: JSON.stringify(form) });
+        toast(t.common.updated);
+      } else {
+        await api("/api/tables", { method: "POST", body: JSON.stringify(form) });
+        toast(t.common.added);
+      }
+      setEditing(null);
+      setForm({ name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" });
+      setError("");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t.common.failed);
+      toast(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setSaving(false);
     }
-    setEditing(null);
-    setForm({ name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" });
-    setError("");
-    load();
   }
 
   async function removeTable(id: string) {
     if (!confirm(t.table.confirmDelete)) return;
     setError("");
+    setDeletingId(id);
     try {
       await api(`/api/tables/${id}`, { method: "DELETE" });
+      toast(t.common.deleted);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : t.table.cannotDelete);
+      toast(e instanceof Error ? e.message : t.table.cannotDelete);
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -74,7 +94,7 @@ export default function TablesPage() {
             <option value="AVAILABLE">{t.table.available}</option>
             <option value="MAINTENANCE">{t.table.maintenance}</option>
           </SelectField>
-          <button className="btn btn-gold" onClick={save}>{editing ? t.common.save : t.table.add}</button>
+          <LoadingButton className="btn-gold" loading={saving} onClick={save}>{editing ? t.common.save : t.table.add}</LoadingButton>
         </div>
       )}
       <div className="table-wrap">
@@ -99,12 +119,12 @@ export default function TablesPage() {
                 <td>{tb.notes ?? "—"}</td>
                 <td className="flex gap-2">
                   {tb.status === "AVAILABLE" && (
-                    <button className="btn btn-gold" onClick={() => setStartFor(tb)}>{t.table.start}</button>
+                    <LoadingButton className="btn-gold" onClick={() => setStartFor(tb)}>{t.table.start}</LoadingButton>
                   )}
                   {isAdmin && (
                     <>
-                      <button className="btn btn-ghost" onClick={() => { setEditing(tb.id); setForm({ name: tb.name, type: tb.type, hourlyRate: tb.hourlyRate, notes: tb.notes ?? "", status: tb.status }); }}>{t.common.edit}</button>
-                      <button className="btn btn-danger" onClick={() => removeTable(tb.id)}>{t.common.delete}</button>
+                      <LoadingButton className="btn-ghost" onClick={() => { setEditing(tb.id); setForm({ name: tb.name, type: tb.type, hourlyRate: tb.hourlyRate, notes: tb.notes ?? "", status: tb.status }); }}>{t.common.edit}</LoadingButton>
+                      <LoadingButton className="btn-danger" loading={deletingId === tb.id} onClick={() => removeTable(tb.id)}>{t.common.delete}</LoadingButton>
                     </>
                   )}
                 </td>

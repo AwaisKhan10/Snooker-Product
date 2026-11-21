@@ -6,10 +6,13 @@ import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
 import { StartModal, StopModal } from "@/components/session-modals";
 import { Receipt } from "@/components/receipt";
-import { Snackbar, type SnackbarState } from "@/components/snackbar";
+import { PeriodSelect } from "@/components/period-select";
+import { LoadingButton } from "@/components/loading-button";
+import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
+import type { DatePreset } from "@/lib/dates";
 import { money } from "@/lib/format";
 
 type Dash = {
@@ -53,16 +56,19 @@ type Dash = {
   currency: string;
   billingMethod: BillingMethod;
   clubName: string;
+  preset?: DatePreset;
 };
 
 export default function DashboardPage() {
   const { t } = useI18n();
+  const toast = useToast();
+  const [preset, setPreset] = useState<DatePreset>("today");
   const [data, setData] = useState<Dash | null>(null);
   const [now, setNow] = useState(new Date());
   const [startFor, setStartFor] = useState<{ id: string; name: string } | null>(null);
   const [stopFor, setStopFor] = useState<Dash["tables"][number] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [snack, setSnack] = useState<SnackbarState>(null);
+  const [loadingDash, setLoadingDash] = useState(true);
   const [receipt, setReceipt] = useState<null | {
     table?: { name: string };
     customer?: { name: string } | null;
@@ -77,35 +83,47 @@ export default function DashboardPage() {
     sales?: Array<{ quantity: number; total: number; product?: { name: string } }>;
   }>(null);
 
-  async function load() {
-    const d = await api<Dash>("/api/dashboard");
-    setData(d);
+  async function load(showSpinner = false) {
+    if (showSpinner) setLoadingDash(true);
+    try {
+      const d = await api<Dash>(`/api/dashboard?preset=${preset}`);
+      setData(d);
+    } finally {
+      setLoadingDash(false);
+    }
   }
 
   useEffect(() => {
-    load();
-    const poll = setInterval(load, 5000);
+    load(true);
+    const poll = setInterval(() => load(false), 5000);
     const tick = setInterval(() => setNow(new Date()), 1000);
     return () => {
       clearInterval(poll);
       clearInterval(tick);
     };
-  }, []);
+  }, [preset]);
+
+  const periodLabel =
+    preset === "today" ? t.reports.today
+      : preset === "yesterday" ? t.reports.yesterday
+        : preset === "week" ? t.reports.thisWeek
+          : preset === "month" ? t.reports.thisMonth
+            : t.reports.thisYear;
 
   const kpis = useMemo(() => {
     if (!data) return [];
     const k = data.kpis;
     return [
-      [t.dashboard.todayRevenue, money(k.todayRevenue, data.currency)],
-      [t.dashboard.todayCustomers, k.todayCustomers],
-      [t.dashboard.todaySessions, k.todaySessions],
-      [t.dashboard.todayProfit, money(k.todayProfit, data.currency)],
+      [`${periodLabel} · ${t.reports.totalRevenue}`, money(k.todayRevenue, data.currency)],
+      [`${periodLabel} · ${t.reports.totalCustomers}`, k.todayCustomers],
+      [`${periodLabel} · ${t.reports.totalSessions}`, k.todaySessions],
+      [`${periodLabel} · ${t.reports.profit}`, money(k.todayProfit, data.currency)],
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
       [t.dashboard.playing, k.playing],
       [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
     ];
-  }, [data, t]);
+  }, [data, t, periodLabel]);
 
   function tableCalc(table: Dash["tables"][number]) {
     if (!data || !table.startTime || !table.sessionId) return null;
@@ -134,8 +152,10 @@ export default function DashboardPage() {
         method: "POST",
         body: JSON.stringify({ action: "pause", sessionId: table.sessionId }),
       });
-      setSnack({ message: t.session.pausedSnack, id: Date.now() });
+      toast(t.session.pausedSnack);
       await load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusyId(null);
     }
@@ -149,8 +169,10 @@ export default function DashboardPage() {
         method: "POST",
         body: JSON.stringify({ action: "resume", sessionId: table.sessionId }),
       });
-      setSnack({ message: t.session.resumedSnack, id: Date.now() });
+      toast(t.session.resumedSnack);
       await load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusyId(null);
     }
@@ -159,32 +181,46 @@ export default function DashboardPage() {
   function ActionButtons({ table }: { table: Dash["tables"][number] }) {
     const playing = !!table.sessionId && table.startTime;
     const paused = table.sessionStatus === "PAUSED";
+    const busy = busyId === table.id;
     if (!playing) {
       return (
-        <button className="btn btn-gold" onClick={() => setStartFor({ id: table.id, name: table.name })}>
+        <LoadingButton className="btn-gold" onClick={() => setStartFor({ id: table.id, name: table.name })}>
           {t.table.start}
-        </button>
+        </LoadingButton>
       );
     }
     return (
       <div className="flex flex-wrap gap-2">
         {paused ? (
-          <button className="btn btn-felt" disabled={busyId === table.id} onClick={() => resumeSession(table)}>
+          <LoadingButton className="btn-felt" loading={busy} onClick={() => resumeSession(table)}>
             {t.table.resume}
-          </button>
+          </LoadingButton>
         ) : (
-          <button className="btn btn-ghost" disabled={busyId === table.id} onClick={() => pauseSession(table)}>
+          <LoadingButton className="btn-ghost" loading={busy} onClick={() => pauseSession(table)}>
             {t.table.stop}
-          </button>
+          </LoadingButton>
         )}
-        <button className="btn btn-danger" onClick={() => setStopFor(table)}>{t.table.closeBill}</button>
+        <LoadingButton className="btn-danger" onClick={() => setStopFor(table)}>{t.table.closeBill}</LoadingButton>
       </div>
     );
   }
 
   return (
     <AppShell>
-      <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl mb-5">{t.dashboard.title}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.dashboard.title}</h1>
+        <div className="flex items-center gap-2">
+          <span className="text-sm" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
+          <PeriodSelect
+            value={preset}
+            onChange={setPreset}
+            options={["today", "week", "month", "year"]}
+          />
+        </div>
+      </div>
+      {loadingDash && !data ? (
+        <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>{t.common.loading}</p>
+      ) : null}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
         {kpis.map(([label, value]) => (
           <div key={String(label)} className="kpi">
@@ -382,7 +418,6 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
-      <Snackbar snack={snack} onClose={() => setSnack(null)} />
     </AppShell>
   );
 }

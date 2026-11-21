@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { StopModal } from "@/components/session-modals";
-import { Snackbar, type SnackbarState } from "@/components/snackbar";
+import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
@@ -24,13 +24,13 @@ type Session = {
 
 export default function ActiveSessionsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [method, setMethod] = useState<BillingMethod>("PER_MINUTE");
   const [currency, setCurrency] = useState("Rs.");
   const [now, setNow] = useState(new Date());
   const [stop, setStop] = useState<Session | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [snack, setSnack] = useState<SnackbarState>(null);
 
   async function load() {
     const d = await api<{ sessions: Session[]; currency: string }>("/api/sessions?status=ACTIVE");
@@ -53,8 +53,10 @@ export default function ActiveSessionsPage() {
         method: "POST",
         body: JSON.stringify({ action: "pause", sessionId: session.id }),
       });
-      setSnack({ message: t.session.pausedSnack, id: Date.now() });
+      toast(t.session.pausedSnack);
       await load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusyId(null);
     }
@@ -67,8 +69,10 @@ export default function ActiveSessionsPage() {
         method: "POST",
         body: JSON.stringify({ action: "resume", sessionId: session.id }),
       });
-      setSnack({ message: t.session.resumedSnack, id: Date.now() });
+      toast(t.session.resumedSnack);
       await load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
     } finally {
       setBusyId(null);
     }
@@ -138,7 +142,6 @@ export default function ActiveSessionsPage() {
         onClose={() => setStop(null)}
         onDone={load}
       />
-      <Snackbar snack={snack} onClose={() => setSnack(null)} />
     </AppShell>
   );
 }

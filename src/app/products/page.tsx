@@ -7,17 +7,22 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
+import { useToast } from "@/components/toast";
+import { LoadingButton } from "@/components/loading-button";
 
 type Product = { id: string; name: string; price: number; category: string; stock: number };
 type Session = { id: string; table: { name: string }; customer?: { name: string } | null; status: string };
 
 export default function ProductsPage() {
   const { t } = useI18n();
+  const toast = useToast();
   const { isAdmin } = useMe();
   const [products, setProducts] = useState<Product[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [form, setForm] = useState({ name: "", price: 100, category: "Drinks", stock: 20 });
   const [sessionId, setSessionId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [sellingId, setSellingId] = useState<string | null>(null);
 
   async function load() {
     setProducts((await api<{ products: Product[] }>("/api/products")).products);
@@ -34,7 +39,18 @@ export default function ProductsPage() {
           <input className="input" type="number" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} />
           <input className="input" placeholder={t.products.category} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
           <input className="input" type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: Number(e.target.value) })} />
-          <button className="btn btn-gold" onClick={async () => { await api("/api/products", { method: "POST", body: JSON.stringify(form) }); load(); }}>{t.products.add}</button>
+          <LoadingButton className="btn-gold" loading={saving} onClick={async () => {
+            setSaving(true);
+            try {
+              await api("/api/products", { method: "POST", body: JSON.stringify(form) });
+              toast(t.common.added);
+              load();
+            } catch (e) {
+              toast(e instanceof Error ? e.message : t.common.failed);
+            } finally {
+              setSaving(false);
+            }
+          }}>{t.products.add}</LoadingButton>
         </div>
       )}
       <label className="grid gap-1 text-sm mb-4 max-w-sm">
@@ -52,16 +68,25 @@ export default function ProductsPage() {
             <div className="font-bold">{p.name}</div>
             <div className="text-sm" style={{ color: "var(--muted)" }}>{p.category} · {t.products.stock}: {p.stock}</div>
             <div className="text-xl text-[#d4af37] my-2">{money(p.price)}</div>
-            <button
-              className="btn btn-felt"
+            <LoadingButton
+              className="btn-felt"
               disabled={!sessionId}
+              loading={sellingId === p.id}
               onClick={async () => {
-                await api("/api/products/sell", { method: "POST", body: JSON.stringify({ productId: p.id, sessionId, quantity: 1 }) });
-                load();
+                setSellingId(p.id);
+                try {
+                  await api("/api/products/sell", { method: "POST", body: JSON.stringify({ productId: p.id, sessionId, quantity: 1 }) });
+                  toast(t.common.added);
+                  load();
+                } catch (e) {
+                  toast(e instanceof Error ? e.message : t.common.failed);
+                } finally {
+                  setSellingId(null);
+                }
               }}
             >
               {t.products.sell}
-            </button>
+            </LoadingButton>
           </div>
         ))}
       </div>
