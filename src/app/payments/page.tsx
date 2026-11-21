@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { SelectField } from "@/components/select-field";
+import { FormDialog } from "@/components/form-dialog";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
@@ -54,6 +55,10 @@ export default function PaymentsPage() {
   const [filterMethod, setFilterMethod] = useState("");
   const [receivingId, setReceivingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editFor, setEditFor] = useState<Payment | null>(null);
+  const [editAmount, setEditAmount] = useState(0);
+  const [editMethod, setEditMethod] = useState<PaymentMethod>("CASH");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function load() {
     const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
@@ -210,25 +215,37 @@ export default function PaymentsPage() {
                 <td>{p.user.name}</td>
                 {isAdmin ? (
                   <td>
-                    <LoadingButton
-                      className="btn-ghost"
-                      loading={deletingId === p.id}
-                      onClick={async () => {
-                        if (!confirm(t.common.confirmDeletePayment)) return;
-                        setDeletingId(p.id);
-                        try {
-                          await api(`/api/payments/${p.id}`, { method: "DELETE" });
-                          toast(t.common.deleted);
-                          load();
-                        } catch (e) {
-                          toast(e instanceof Error ? e.message : t.common.failed);
-                        } finally {
-                          setDeletingId(null);
-                        }
-                      }}
-                    >
-                      {t.common.delete}
-                    </LoadingButton>
+                    <div className="flex flex-wrap gap-2">
+                      <LoadingButton
+                        className="btn-ghost"
+                        onClick={() => {
+                          setEditFor(p);
+                          setEditAmount(p.amount);
+                          setEditMethod((p.method.toUpperCase() as PaymentMethod) || "CASH");
+                        }}
+                      >
+                        {t.common.edit}
+                      </LoadingButton>
+                      <LoadingButton
+                        className="btn-ghost"
+                        loading={deletingId === p.id}
+                        onClick={async () => {
+                          if (!confirm(t.common.confirmDeletePayment)) return;
+                          setDeletingId(p.id);
+                          try {
+                            await api(`/api/payments/${p.id}`, { method: "DELETE" });
+                            toast(t.common.deleted);
+                            load();
+                          } catch (e) {
+                            toast(e instanceof Error ? e.message : t.common.failed);
+                          } finally {
+                            setDeletingId(null);
+                          }
+                        }}
+                      >
+                        {t.common.delete}
+                      </LoadingButton>
+                    </div>
                   </td>
                 ) : null}
               </tr>
@@ -236,6 +253,59 @@ export default function PaymentsPage() {
           </tbody>
         </table>
       </div>
+
+      <FormDialog
+        open={!!editFor}
+        title={t.common.edit}
+        onClose={() => setEditFor(null)}
+        footer={
+          <LoadingButton
+            className="btn-gold"
+            loading={savingEdit}
+            onClick={async () => {
+              if (!editFor) return;
+              setSavingEdit(true);
+              try {
+                await api(`/api/payments/${editFor.id}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({ amount: editAmount, method: editMethod }),
+                });
+                toast(t.common.updated);
+                setEditFor(null);
+                load();
+              } catch (e) {
+                toast(e instanceof Error ? e.message : t.common.failed);
+              } finally {
+                setSavingEdit(false);
+              }
+            }}
+          >
+            {t.common.save}
+          </LoadingButton>
+        }
+      >
+        <p className="text-sm mb-1" style={{ color: "var(--muted)" }}>
+          {editFor?.customer?.name ?? "—"} · {editFor?.session?.table.name ?? "—"}
+        </p>
+        <label className="grid gap-1 text-sm">
+          {t.expense.amount}
+          <input
+            className="input"
+            type="number"
+            min={0}
+            value={editAmount}
+            onChange={(e) => setEditAmount(Number(e.target.value))}
+          />
+        </label>
+        <label className="grid gap-1 text-sm">
+          {t.payment.method}
+          <SelectField value={editMethod} onChange={(e) => setEditMethod(e.target.value as PaymentMethod)}>
+            {PAYMENT_METHODS.map((m) => (
+              <option key={m} value={m}>{methodLabel(t, m)}</option>
+            ))}
+          </SelectField>
+        </label>
+      </FormDialog>
     </AppShell>
   );
 }

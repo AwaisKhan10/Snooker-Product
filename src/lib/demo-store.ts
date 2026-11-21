@@ -1134,6 +1134,34 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ ok: true });
   }
   const paymentMatch = path.match(/^\/api\/payments\/([^/]+)$/);
+  if (paymentMatch && method === "PATCH") {
+    if (user.role !== "ADMIN") return fail("Owner only");
+    const payment = store.payments.find((p) => p.id === paymentMatch[1]);
+    if (!payment) return fail("Payment not found");
+    const oldAmount = payment.amount;
+    const nextAmount =
+      body.amount != null ? roundMoney(Number(body.amount)) : oldAmount;
+    if (!Number.isFinite(nextAmount) || nextAmount < 0) return fail("Invalid amount");
+    if (body.method != null || body.paymentMethod != null) {
+      payment.method = normalizePaymentMethod(body.method || body.paymentMethod);
+    }
+    payment.amount = nextAmount;
+    if (payment.sessionId) {
+      const session = store.sessions.find((s) => s.id === payment.sessionId);
+      if (session) {
+        session.paidAmount = roundMoney(Math.max(0, session.paidAmount - oldAmount + nextAmount));
+        session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
+        session.paymentStatus = derivePaymentStatus(
+          session.finalAmount,
+          session.paidAmount,
+          session.discount,
+        );
+      }
+    }
+    log(`${user.name} edited payment Rs.${oldAmount} → Rs.${nextAmount}`);
+    persist();
+    return ok({ payment });
+  }
   if (paymentMatch && method === "DELETE") {
     if (user.role !== "ADMIN") return fail("Owner only");
     const id = paymentMatch[1];
