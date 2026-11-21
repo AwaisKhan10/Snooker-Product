@@ -118,7 +118,7 @@ function iso(d: Date) {
 }
 
 const USERS: DemoUser[] = [
-  { id: "usr-owner", name: "Club Owner", email: "awais.sf10@gmail.com", role: "ADMIN" },
+  { id: "usr-owner", name: "Club Owner", email: "zari@gmail.com", role: "ADMIN" },
 ];
 
 /** Empty club — only the owner account + 4 available tables. */
@@ -139,7 +139,7 @@ function seed(): Store {
       {
         id: "usr-owner",
         name: "Club Owner",
-        email: "awais.sf10@gmail.com",
+        email: "zari@gmail.com",
         role: "ADMIN",
         active: true,
         password: "Owner@1234",

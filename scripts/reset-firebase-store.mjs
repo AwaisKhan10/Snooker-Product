@@ -40,7 +40,7 @@ const empty = {
     {
       id: "usr-owner",
       name: "Club Owner",
-      email: "awais.sf10@gmail.com",
+      email: "zari@gmail.com",
       role: "ADMIN",
       active: true,
       password: "Owner@1234",
