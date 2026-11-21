@@ -89,6 +89,7 @@ function ReportsInner() {
   const [preset, setPreset] = useState<DatePreset>((search.get("preset") as DatePreset) || "today");
   const [report, setReport] = useState<Report | null>(null);
   const [methodFilter, setMethodFilter] = useState("");
+  const [q, setQ] = useState("");
   const [loadingReport, setLoadingReport] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -116,9 +117,41 @@ function ReportsInner() {
 
   const filteredPayments = useMemo(() => {
     const rows = report?.payments ?? [];
-    if (!methodFilter) return rows;
-    return rows.filter((r) => r.method === methodFilter);
-  }, [report, methodFilter]);
+    const needle = q.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (methodFilter && r.method !== methodFilter) return false;
+      if (!needle) return true;
+      const hay = [
+        r.customer?.name ?? "walk-in",
+        r.table?.name ?? "",
+        r.method,
+        methodLabel(t, r.method),
+        r.user?.name ?? "",
+        String(r.amount),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [report, methodFilter, q, t]);
+
+  const filteredDebts = useMemo(() => {
+    const rows = report?.debts ?? [];
+    const needle = q.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter((d) => {
+      const hay = [
+        d.customer?.name ?? "walk-in",
+        d.table?.name ?? "",
+        d.paymentStatus,
+        String(d.pendingAmount),
+        String(d.finalAmount),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [report, q]);
 
   const filteredTotal = useMemo(
     () => filteredMethods.reduce((s, r) => s + r.amount, 0),
@@ -170,6 +203,13 @@ function ReportsInner() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.reports}</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            className="input !w-52"
+            placeholder={t.common.search}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label={t.common.search}
+          />
           <span className="text-sm" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
           <PeriodSelect
             value={preset}
@@ -281,7 +321,7 @@ function ReportsInner() {
               </tr>
             </thead>
             <tbody>
-              {(report?.debts ?? []).map((d) => (
+              {filteredDebts.map((d) => (
                 <tr key={d.id}>
                   <td>{d.customer?.name ?? "Walk-in"}</td>
                   <td>{d.table?.name ?? "—"}</td>
@@ -292,9 +332,9 @@ function ReportsInner() {
                   <td>{d.endTime ? format(new Date(d.endTime), "dd MMM hh:mm a") : "—"}</td>
                 </tr>
               ))}
-              {(report?.debts?.length ?? 0) === 0 && (
+              {filteredDebts.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ color: "var(--muted)" }}>—</td>
+                  <td colSpan={7} style={{ color: "var(--muted)" }}>{q.trim() ? t.common.noData : "—"}</td>
                 </tr>
               )}
             </tbody>
