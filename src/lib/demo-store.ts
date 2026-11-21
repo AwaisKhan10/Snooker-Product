@@ -348,12 +348,13 @@ function dashboard(preset: DatePreset = "today") {
     const t = new Date(s.startTime);
     return t >= from && t <= to;
   });
-  const closedToday = todaySessions.filter((s) => s.status === "CLOSED");
-  const revenue =
-    closedToday.reduce((s, x) => s + x.finalAmount, 0) +
-    todaySessions
-      .filter((s) => isOpenSession(s))
-      .reduce((s, x) => s + sessionSales(x.id).reduce((a, p) => a + p.total, 0), 0);
+  // Revenue = money actually collected (payments). Deleted payments drop out immediately.
+  const revenue = store.payments
+    .filter((p) => {
+      const d = new Date(p.createdAt);
+      return d >= from && d <= to;
+    })
+    .reduce((s, p) => s + p.amount, 0);
   const expenses = store.expenses
     .filter((e) => {
       const d = new Date(e.date);
@@ -361,13 +362,8 @@ function dashboard(preset: DatePreset = "today") {
     })
     .reduce((s, e) => s + e.amount, 0);
   const unpaid = store.sessions.filter(
-    (s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL"),
+    (s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL") && s.pendingAmount > 0,
   );
-  const chartClosed = store.sessions.filter((s) => {
-    if (s.status !== "CLOSED") return false;
-    const t = new Date(s.endTime ?? s.startTime);
-    return t >= from && t <= to;
-  });
   const dailyMap = new Map<string, { revenue: number; customers: Set<string> }>();
   const dayMs = 86_400_000;
   const days = Math.max(1, Math.min(62, Math.ceil((to.getTime() - from.getTime()) / dayMs) + 1));
@@ -377,12 +373,17 @@ function dashboard(preset: DatePreset = "today") {
     if (d > to) break;
     dailyMap.set(d.toISOString().slice(0, 10), { revenue: 0, customers: new Set() });
   }
-  for (const s of chartClosed) {
-    const key = new Date(s.endTime ?? s.startTime).toISOString().slice(0, 10);
+  for (const p of store.payments) {
+    const key = new Date(p.createdAt).toISOString().slice(0, 10);
     const row = dailyMap.get(key);
     if (!row) continue;
-    row.revenue += s.finalAmount;
-    if (s.customerId) row.customers.add(s.customerId);
+    row.revenue += p.amount;
+  }
+  for (const s of todaySessions) {
+    const key = new Date(s.startTime).toISOString().slice(0, 10);
+    const row = dailyMap.get(key);
+    if (!row || !s.customerId) continue;
+    row.customers.add(s.customerId);
   }
   const recent = store.sessions
     .filter((s) => s.status === "CLOSED")
@@ -449,7 +450,6 @@ function report(preset: DatePreset) {
     const d = new Date(e.date);
     return d >= range.from && d <= range.to;
   });
-  const revenue = sessions.reduce((s, x) => s + x.finalAmount, 0);
   const expenseTotal = expenses.reduce((s, x) => s + x.amount, 0);
   const customerSet = new Set(sessions.map((s) => s.customerId).filter(Boolean));
   const tableStats = new Map<string, { name: string; sessions: number; hours: number; revenue: number }>();
@@ -458,13 +458,13 @@ function report(preset: DatePreset) {
     const cur = tableStats.get(s.tableId) ?? { name: table?.name ?? "Table", sessions: 0, hours: 0, revenue: 0 };
     cur.sessions += 1;
     cur.hours += s.durationMs / 3_600_000;
-    cur.revenue += s.finalAmount;
+    cur.revenue += s.paidAmount;
     tableStats.set(s.tableId, cur);
   }
   const dayMap = new Map<string, number>();
   for (const s of sessions) {
     const key = new Date(s.endTime ?? s.startTime).toISOString().slice(0, 10);
-    dayMap.set(key, (dayMap.get(key) ?? 0) + s.finalAmount);
+    dayMap.set(key, (dayMap.get(key) ?? 0) + s.paidAmount);
   }
   const peak = [
     { label: "12 PM – 3 PM", count: 0, band: "Low" },
@@ -490,6 +490,7 @@ function report(preset: DatePreset) {
     const d = new Date(p.createdAt);
     return d >= range.from && d <= range.to;
   });
+  const revenue = paymentsInRange.reduce((s, p) => s + p.amount, 0);
   const paymentByMethodMap = new Map<string, number>();
   for (const p of paymentsInRange) {
     const method = normalizePaymentMethod(p.method);
@@ -518,7 +519,7 @@ function report(preset: DatePreset) {
       revenue,
       discounts: sessions.reduce((s, x) => s + x.discount, 0),
       pending: sessions.reduce((s, x) => s + x.pendingAmount, 0),
-      net: sessions.reduce((s, x) => s + x.paidAmount, 0),
+      net: revenue,
       expenses: expenseTotal,
       profit: revenue - expenseTotal,
       avgDurationMs: sessions.length === 0 ? 0 : sessions.reduce((s, x) => s + x.durationMs, 0) / sessions.length,
