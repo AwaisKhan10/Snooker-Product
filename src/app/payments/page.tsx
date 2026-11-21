@@ -5,13 +5,38 @@ import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { SelectField } from "@/components/select-field";
 import { FormDialog } from "@/components/form-dialog";
+import { ReceivePaymentModal, type ReceivePending } from "@/components/receive-payment-modal";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
+import { applyAdjustments, formatDurationHuman, roundMoney } from "@/lib/billing";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 import { useMe } from "@/hooks/use-me";
+
+type SaleLine = {
+  id?: string;
+  quantity: number;
+  total: number;
+  product?: { name: string };
+};
+
+type PaymentSession = {
+  id: string;
+  table: { name: string };
+  startTime: string;
+  endTime?: string | null;
+  durationMs: number;
+  automaticAmount: number;
+  discount: number;
+  manualAdjustment?: number;
+  finalAmount: number;
+  paidAmount: number;
+  pendingAmount: number;
+  paymentStatus: string;
+  sales?: SaleLine[];
+};
 
 type Payment = {
   id: string;
@@ -19,17 +44,10 @@ type Payment = {
   method: string;
   createdAt: string;
   customer?: { name: string } | null;
-  session?: { table: { name: string } } | null;
+  session?: PaymentSession | null;
   user: { name: string };
 };
-type Pending = {
-  id: string;
-  pendingAmount: number;
-  finalAmount: number;
-  paidAmount: number;
-  customer?: { name: string } | null;
-  table: { name: string };
-};
+type Pending = ReceivePending;
 
 function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
   const key = method.toUpperCase() as PaymentMethod;
@@ -50,14 +68,16 @@ export default function PaymentsPage() {
   const { isAdmin, me } = useMe();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
-  const [amount, setAmount] = useState<Record<string, number>>({});
-  const [methodById, setMethodById] = useState<Record<string, PaymentMethod>>({});
   const [filterMethod, setFilterMethod] = useState("");
-  const [receivingId, setReceivingId] = useState<string | null>(null);
+  const [receiveFor, setReceiveFor] = useState<Pending | null>(null);
+  const [receiving, setReceiving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [undoingId, setUndoingId] = useState<string | null>(null);
   const [editFor, setEditFor] = useState<Payment | null>(null);
+  const [editDiscount, setEditDiscount] = useState(0);
   const [editAmount, setEditAmount] = useState(0);
   const [editMethod, setEditMethod] = useState<PaymentMethod>("CASH");
+  const [editReason, setEditReason] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
   async function load() {
@@ -85,6 +105,35 @@ export default function PaymentsPage() {
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }, [visiblePayments]);
 
+  const editSession = editFor?.session ?? null;
+  const editExtras = useMemo(
+    () => (editSession?.sales ?? []).reduce((sum, line) => sum + Number(line.total || 0), 0),
+    [editSession],
+  );
+  const editFinal = useMemo(() => {
+    if (!editSession) return editAmount;
+    const snooker = applyAdjustments(
+      editSession.automaticAmount,
+      editDiscount,
+      editSession.manualAdjustment || 0,
+    );
+    return roundMoney(snooker + editExtras);
+  }, [editSession, editDiscount, editExtras, editAmount]);
+  const editRemaining = Math.max(0, roundMoney(editFinal - editAmount));
+
+  function openEdit(p: Payment) {
+    setEditFor(p);
+    setEditDiscount(p.session?.discount ?? 0);
+    setEditAmount(p.amount);
+    setEditMethod((p.method.toUpperCase() as PaymentMethod) || "CASH");
+    setEditReason("");
+  }
+
+  function setEditPaid(value: number) {
+    const next = Number.isFinite(value) ? Math.max(0, roundMoney(value)) : 0;
+    setEditAmount(editSession ? Math.min(editFinal, next) : next);
+  }
+
   return (
     <AppShell>
       <div className="page-head">
@@ -101,7 +150,6 @@ export default function PaymentsPage() {
               <th>{t.session.final}</th>
               <th>{t.session.paid}</th>
               <th>{t.session.remaining}</th>
-              <th>{t.payment.method}</th>
               <th></th>
             </tr>
           </thead>
@@ -114,47 +162,7 @@ export default function PaymentsPage() {
                 <td>{money(p.paidAmount)}</td>
                 <td>{money(p.pendingAmount)}</td>
                 <td>
-                  <SelectField
-                    autoWidth
-                    className="!w-36"
-                    value={methodById[p.id] ?? "CASH"}
-                    onChange={(e) => setMethodById({ ...methodById, [p.id]: e.target.value as PaymentMethod })}
-                  >
-                    {PAYMENT_METHODS.map((m) => (
-                      <option key={m} value={m}>{methodLabel(t, m)}</option>
-                    ))}
-                  </SelectField>
-                </td>
-                <td className="flex gap-2">
-                  <input
-                    className="input !w-28"
-                    type="number"
-                    value={amount[p.id] ?? p.pendingAmount}
-                    onChange={(e) => setAmount({ ...amount, [p.id]: Number(e.target.value) })}
-                  />
-                  <LoadingButton
-                    className="btn-gold"
-                    loading={receivingId === p.id}
-                    onClick={async () => {
-                      setReceivingId(p.id);
-                      try {
-                        await api("/api/payments", {
-                          method: "POST",
-                          body: JSON.stringify({
-                            sessionId: p.id,
-                            amount: amount[p.id] ?? p.pendingAmount,
-                            method: methodById[p.id] ?? "CASH",
-                          }),
-                        });
-                        toast(t.common.paymentReceived);
-                        load();
-                      } catch (e) {
-                        toast(e instanceof Error ? e.message : t.common.failed);
-                      } finally {
-                        setReceivingId(null);
-                      }
-                    }}
-                  >
+                  <LoadingButton className="btn-gold" onClick={() => setReceiveFor(p)}>
                     {t.payment.receive}
                   </LoadingButton>
                 </td>
@@ -162,7 +170,7 @@ export default function PaymentsPage() {
             ))}
             {pending.length === 0 && (
               <tr>
-                <td colSpan={7} style={{ color: "var(--muted)" }}>—</td>
+                <td colSpan={6} style={{ color: "var(--muted)" }}>—</td>
               </tr>
             )}
           </tbody>
@@ -216,15 +224,30 @@ export default function PaymentsPage() {
                 {isAdmin ? (
                   <td>
                     <div className="flex flex-wrap gap-2">
+                      <LoadingButton className="btn-ghost" onClick={() => openEdit(p)}>
+                        {t.common.edit}
+                      </LoadingButton>
                       <LoadingButton
                         className="btn-ghost"
-                        onClick={() => {
-                          setEditFor(p);
-                          setEditAmount(p.amount);
-                          setEditMethod((p.method.toUpperCase() as PaymentMethod) || "CASH");
+                        loading={undoingId === p.id}
+                        onClick={async () => {
+                          if (!confirm(t.common.confirmUndoPayment)) return;
+                          setUndoingId(p.id);
+                          try {
+                            await api(`/api/payments/${p.id}`, {
+                              method: "PATCH",
+                              body: JSON.stringify({ action: "undo" }),
+                            });
+                            toast(t.common.paymentUndone);
+                            load();
+                          } catch (e) {
+                            toast(e instanceof Error ? e.message : t.common.failed);
+                          } finally {
+                            setUndoingId(null);
+                          }
                         }}
                       >
-                        {t.common.edit}
+                        {t.common.undo}
                       </LoadingButton>
                       <LoadingButton
                         className="btn-ghost"
@@ -254,9 +277,38 @@ export default function PaymentsPage() {
         </table>
       </div>
 
+      <ReceivePaymentModal
+        open={!!receiveFor}
+        pending={receiveFor}
+        saving={receiving}
+        onClose={() => setReceiveFor(null)}
+        onSubmit={async ({ amount, method, discount }) => {
+          if (!receiveFor) return;
+          setReceiving(true);
+          try {
+            await api("/api/payments", {
+              method: "POST",
+              body: JSON.stringify({
+                sessionId: receiveFor.id,
+                amount,
+                method,
+                discount,
+              }),
+            });
+            toast(t.common.paymentReceived);
+            setReceiveFor(null);
+            load();
+          } catch (e) {
+            toast(e instanceof Error ? e.message : t.common.failed);
+          } finally {
+            setReceiving(false);
+          }
+        }}
+      />
+
       <FormDialog
         open={!!editFor}
-        title={t.common.edit}
+        title={t.session.receipt}
         onClose={() => setEditFor(null)}
         footer={
           <LoadingButton
@@ -268,7 +320,11 @@ export default function PaymentsPage() {
               try {
                 await api(`/api/payments/${editFor.id}`, {
                   method: "PATCH",
-                  body: JSON.stringify({ amount: editAmount, method: editMethod }),
+                  body: JSON.stringify({
+                    amount: editAmount,
+                    method: editMethod,
+                    discount: editSession ? editDiscount : undefined,
+                  }),
                 });
                 toast(t.common.updated);
                 setEditFor(null);
@@ -284,19 +340,157 @@ export default function PaymentsPage() {
           </LoadingButton>
         }
       >
-        <p className="text-sm mb-1" style={{ color: "var(--muted)" }}>
-          {editFor?.customer?.name ?? "—"} · {editFor?.session?.table.name ?? "—"}
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
+          {editFor?.customer?.name ?? "—"} · {editSession?.table.name ?? "—"}
+          {editSession?.startTime
+            ? ` · ${format(new Date(editSession.startTime), "hh:mm a")}${
+                editSession.endTime ? ` → ${format(new Date(editSession.endTime), "hh:mm a")}` : ""
+              }`
+            : ""}
         </p>
-        <label className="grid gap-1 text-sm">
-          {t.expense.amount}
-          <input
-            className="input"
-            type="number"
-            min={0}
-            value={editAmount}
-            onChange={(e) => setEditAmount(Number(e.target.value))}
-          />
-        </label>
+
+        {editSession ? (
+          <>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="kpi">
+                {t.table.duration}
+                <div className="text-lg font-bold">{formatDurationHuman(editSession.durationMs || 0)}</div>
+              </div>
+              <div className="kpi">
+                {t.session.autoBill}
+                <div className="text-lg font-bold">{money(editSession.automaticAmount)}</div>
+              </div>
+            </div>
+
+            {(editSession.sales?.length ?? 0) > 0 && (
+              <div className="table-wrap">
+                <table className="data text-sm">
+                  <thead>
+                    <tr>
+                      <th>{t.session.itemName}</th>
+                      <th>{t.session.qty}</th>
+                      <th>{t.session.itemPrice}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {editSession.sales!.map((line, i) => (
+                      <tr key={line.id ?? `${line.product?.name}-${i}`}>
+                        <td>{line.product?.name ?? "Item"}</td>
+                        <td>{line.quantity ?? 1}</td>
+                        <td>{money(line.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>{t.session.snookerCharges}: {money(editSession.automaticAmount)}</div>
+              <div>{t.session.products}: {money(editExtras)}</div>
+            </div>
+
+            <label className="grid gap-1 text-sm">
+              {t.session.discount}
+              <input
+                className="input"
+                type="number"
+                min={0}
+                step="1"
+                placeholder="e.g. 50"
+                value={editDiscount}
+                onChange={(e) => {
+                  const next = Math.max(0, Number(e.target.value) || 0);
+                  setEditDiscount(next);
+                  const snooker = applyAdjustments(
+                    editSession.automaticAmount,
+                    next,
+                    editSession.manualAdjustment || 0,
+                  );
+                  const nextFinal = roundMoney(snooker + editExtras);
+                  if (editAmount > nextFinal) setEditAmount(nextFinal);
+                }}
+              />
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              {t.session.reason}
+              <input
+                className="input"
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="Customer discount"
+              />
+            </label>
+
+            <div className="kpi grid gap-3">
+              <div className="grid grid-cols-3 gap-2 text-center text-sm">
+                <div>
+                  <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.final}</div>
+                  <div className="text-lg font-bold mt-1">{money(editFinal)}</div>
+                </div>
+                <div>
+                  <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.paid}</div>
+                  <div className="text-lg font-bold mt-1">{money(Math.min(editAmount, editFinal))}</div>
+                </div>
+                <div>
+                  <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.pendingQarza}</div>
+                  <div className="text-lg font-bold mt-1 text-[#d4af37]">{money(editRemaining)}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn btn-ghost" onClick={() => setEditPaid(editFinal)}>
+                  {t.session.payFull}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    const beforeDiscount = roundMoney(
+                      editSession.automaticAmount + (editSession.manualAdjustment || 0) + editExtras,
+                    );
+                    setEditDiscount(Math.max(0, roundMoney(beforeDiscount - editAmount)));
+                  }}
+                >
+                  {t.payment.discounted}
+                </button>
+              </div>
+
+              <label className="grid gap-1 text-sm">
+                {t.session.paidNow}
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={editFinal}
+                  value={editAmount}
+                  onChange={(e) => setEditPaid(Number(e.target.value))}
+                />
+              </label>
+
+              {editRemaining > 0 ? (
+                <p className="text-sm text-[#d4af37]">
+                  {t.session.qarzaHint.replace("{amount}", money(editRemaining))}
+                </p>
+              ) : (
+                <p className="text-sm" style={{ color: "var(--muted)" }}>{t.session.fullyPaidHint}</p>
+              )}
+            </div>
+          </>
+        ) : (
+          <label className="grid gap-1 text-sm">
+            {t.expense.amount}
+            <input
+              className="input"
+              type="number"
+              min={0}
+              value={editAmount}
+              onChange={(e) => setEditAmount(Number(e.target.value))}
+            />
+          </label>
+        )}
+
         <label className="grid gap-1 text-sm">
           {t.payment.method}
           <SelectField value={editMethod} onChange={(e) => setEditMethod(e.target.value as PaymentMethod)}>

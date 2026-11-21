@@ -261,6 +261,9 @@ export const ur: Dictionary = {
     confirmDelete: "یہ آئٹم حذف کریں؟",
     confirmDeletePayment: "یہ ادائیگی حذف کریں اور متعلقہ بل قرضہ سے بھی ہٹا دیں؟",
     confirmDeleteQarza: "یہ بقایا بل قرضہ سے ہٹا دیں؟",
+    undo: "واپس",
+    confirmUndoPayment: "یہ ادائیگی واپس کریں؟ رقم دوبارہ بقایا (قرضہ) میں چلی جائے گی۔",
+    paymentUndone: "ادائیگی واپس — دوبارہ بقایا میں",
   },
   products: {
     title: "پروڈکٹس / POS",

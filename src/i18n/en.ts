@@ -259,6 +259,9 @@ export const en = {
     confirmDelete: "Delete this item?",
     confirmDeletePayment: "Delete this payment and remove the related bill from Qarza?",
     confirmDeleteQarza: "Remove this unpaid bill from Qarza?",
+    undo: "Undo",
+    confirmUndoPayment: "Undo this payment? Amount will go back to Outstanding dues (Qarza).",
+    paymentUndone: "Payment undone — back to pending",
   },
   products: {
     title: "Products / POS",

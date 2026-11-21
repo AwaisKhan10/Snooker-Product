@@ -3,40 +3,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
-import { SelectField } from "@/components/select-field";
 import { FormDialog } from "@/components/form-dialog";
 import { LoadingButton } from "@/components/loading-button";
+import { ReceivePaymentModal, type ReceivePending } from "@/components/receive-payment-modal";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
-import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 
-type Pending = {
-  id: string;
+type Pending = ReceivePending & {
   customerId?: string | null;
-  pendingAmount: number;
-  finalAmount: number;
-  paidAmount: number;
   paymentStatus?: string;
-  endTime?: string | null;
   customer?: { id?: string; name: string; phone?: string | null } | null;
-  table: { name: string };
 };
-
-function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
-  const key = method.toUpperCase() as PaymentMethod;
-  const map: Record<PaymentMethod, string> = {
-    CASH: t.payment.cash,
-    EASYPAISA: t.payment.easypaisa,
-    JAZZCASH: t.payment.jazzcash,
-    CARD: t.payment.card,
-    BANK: t.payment.bank,
-    OTHER: t.payment.other,
-  };
-  return map[key] ?? method;
-}
 
 export default function QarzaPage() {
   const { t } = useI18n();
@@ -44,9 +24,8 @@ export default function QarzaPage() {
   const { isAdmin } = useMe();
   const [pending, setPending] = useState<Pending[]>([]);
   const [q, setQ] = useState("");
-  const [amount, setAmount] = useState<Record<string, number>>({});
-  const [methodById, setMethodById] = useState<Record<string, PaymentMethod>>({});
-  const [receivingId, setReceivingId] = useState<string | null>(null);
+  const [receiveFor, setReceiveFor] = useState<Pending | null>(null);
+  const [receiving, setReceiving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editFor, setEditFor] = useState<Pending | null>(null);
@@ -117,7 +96,6 @@ export default function QarzaPage() {
               <th>{t.session.paid}</th>
               <th>{t.session.remaining}</th>
               <th className="hidden sm:table-cell">Date</th>
-              <th>{t.payment.method}</th>
               <th></th>
             </tr>
           </thead>
@@ -150,48 +128,8 @@ export default function QarzaPage() {
                   {p.endTime ? format(new Date(p.endTime), "dd MMM hh:mm a") : "—"}
                 </td>
                 <td>
-                  <SelectField
-                    autoWidth
-                    className="!w-32"
-                    value={methodById[p.id] ?? "CASH"}
-                    onChange={(e) => setMethodById({ ...methodById, [p.id]: e.target.value as PaymentMethod })}
-                  >
-                    {PAYMENT_METHODS.map((m) => (
-                      <option key={m} value={m}>{methodLabel(t, m)}</option>
-                    ))}
-                  </SelectField>
-                </td>
-                <td>
                   <div className="flex flex-wrap gap-2">
-                    <input
-                      className="input !w-24"
-                      type="number"
-                      value={amount[p.id] ?? p.pendingAmount}
-                      onChange={(e) => setAmount({ ...amount, [p.id]: Number(e.target.value) })}
-                    />
-                    <LoadingButton
-                      className="btn-gold"
-                      loading={receivingId === p.id}
-                      onClick={async () => {
-                        setReceivingId(p.id);
-                        try {
-                          await api("/api/payments", {
-                            method: "POST",
-                            body: JSON.stringify({
-                              sessionId: p.id,
-                              amount: amount[p.id] ?? p.pendingAmount,
-                              method: methodById[p.id] ?? "CASH",
-                            }),
-                          });
-                          toast(t.common.paymentReceived);
-                          load();
-                        } catch (e) {
-                          toast(e instanceof Error ? e.message : t.common.failed);
-                        } finally {
-                          setReceivingId(null);
-                        }
-                      }}
-                    >
+                    <LoadingButton className="btn-gold" onClick={() => setReceiveFor(p)}>
                       {t.payment.receive}
                     </LoadingButton>
                     {isAdmin ? (
@@ -224,12 +162,41 @@ export default function QarzaPage() {
             ))}
             {!loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={9} style={{ color: "var(--muted)" }}>{t.common.noData}</td>
+                <td colSpan={8} style={{ color: "var(--muted)" }}>{t.common.noData}</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      <ReceivePaymentModal
+        open={!!receiveFor}
+        pending={receiveFor}
+        saving={receiving}
+        onClose={() => setReceiveFor(null)}
+        onSubmit={async ({ amount, method, discount }) => {
+          if (!receiveFor) return;
+          setReceiving(true);
+          try {
+            await api("/api/payments", {
+              method: "POST",
+              body: JSON.stringify({
+                sessionId: receiveFor.id,
+                amount,
+                method,
+                discount,
+              }),
+            });
+            toast(t.common.paymentReceived);
+            setReceiveFor(null);
+            load();
+          } catch (e) {
+            toast(e instanceof Error ? e.message : t.common.failed);
+          } finally {
+            setReceiving(false);
+          }
+        }}
+      />
 
       <FormDialog
         open={!!editFor}

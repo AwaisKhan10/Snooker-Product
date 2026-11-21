@@ -1168,14 +1168,32 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         .slice()
         .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
         .slice(0, 300)
-        .map((p) => ({
-          ...p,
-          customer: customerById(p.customerId),
-          session: p.sessionId
-            ? { table: { name: tableById(store.sessions.find((s) => s.id === p.sessionId)?.tableId ?? "")?.name ?? "Table" } }
-            : null,
-          user: { name: userById(p.userId)?.name ?? "Staff" },
-        })),
+        .map((p) => {
+          const session = p.sessionId ? store.sessions.find((s) => s.id === p.sessionId) : null;
+          const sales = p.sessionId ? sessionSales(p.sessionId) : [];
+          return {
+            ...p,
+            customer: customerById(p.customerId),
+            session: session
+              ? {
+                  id: session.id,
+                  table: { name: tableById(session.tableId)?.name ?? "Table" },
+                  startTime: session.startTime,
+                  endTime: session.endTime,
+                  durationMs: session.durationMs,
+                  automaticAmount: session.automaticAmount,
+                  discount: session.discount,
+                  manualAdjustment: session.manualAdjustment,
+                  finalAmount: session.finalAmount,
+                  paidAmount: session.paidAmount,
+                  pendingAmount: session.pendingAmount,
+                  paymentStatus: session.paymentStatus,
+                  sales,
+                }
+              : null,
+            user: { name: userById(p.userId)?.name ?? "Staff" },
+          };
+        }),
       pending: store.sessions
         .filter(
           (s) =>
@@ -1193,6 +1211,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
               ? { id: customer.id, name: customer.name, phone: customer.phone }
               : null,
             table: tableById(s.tableId),
+            sales: sessionSales(s.id),
           };
         }),
     });
@@ -1200,19 +1219,34 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
   if (path === "/api/payments" && method === "POST") {
     const session = store.sessions.find((s) => s.id === body.sessionId);
     if (!session) return fail("Session not found");
-    const amount = roundMoney(Number(body.amount));
-    session.paidAmount += amount;
+    if (body.discount != null) {
+      const discount = roundMoney(Math.max(0, Number(body.discount) || 0));
+      const extras = sessionSales(session.id).reduce((s, x) => s + x.total, 0);
+      const snookerFinal = applyAdjustments(
+        session.automaticAmount,
+        discount,
+        session.manualAdjustment || 0,
+      );
+      session.discount = discount;
+      session.finalAmount = roundMoney(snookerFinal + extras);
+    }
+    const due = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
+    const amount = roundMoney(Math.max(0, Math.min(due, Number(body.amount) || 0)));
+    if (amount <= 0 && body.discount == null) return fail("Enter amount or discount");
+    if (amount > 0) {
+      session.paidAmount = roundMoney(session.paidAmount + amount);
+      store.payments.unshift({
+        id: nid("pay"),
+        sessionId: session.id,
+        customerId: session.customerId,
+        userId: user.id,
+        amount,
+        method: normalizePaymentMethod(body.method || body.paymentMethod),
+        createdAt: iso(new Date()),
+      });
+    }
     session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
     session.paymentStatus = derivePaymentStatus(session.finalAmount, session.paidAmount, session.discount);
-    store.payments.unshift({
-      id: nid("pay"),
-      sessionId: session.id,
-      customerId: session.customerId,
-      userId: user.id,
-      amount,
-      method: normalizePaymentMethod(body.method || body.paymentMethod),
-      createdAt: iso(new Date()),
-    });
     persist();
     return ok({ ok: true });
   }
@@ -1221,6 +1255,29 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (user.role !== "ADMIN") return fail("Owner only");
     const payment = store.payments.find((p) => p.id === paymentMatch[1]);
     if (!payment) return fail("Payment not found");
+
+    // Undo mistaken receive → remove payment, put amount back to Qarza pending
+    if (body.action === "undo") {
+      const amount = payment.amount;
+      const sid = payment.sessionId;
+      store.payments = store.payments.filter((p) => p.id !== payment.id);
+      if (sid) {
+        const session = store.sessions.find((s) => s.id === sid);
+        if (session) {
+          session.paidAmount = roundMoney(Math.max(0, session.paidAmount - amount));
+          session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
+          session.paymentStatus = derivePaymentStatus(
+            session.finalAmount,
+            session.paidAmount,
+            session.discount,
+          );
+        }
+      }
+      log(`${user.name} undid payment Rs.${amount} → back to pending/qarza`);
+      persist();
+      return ok({ ok: true, undone: true });
+    }
+
     const oldAmount = payment.amount;
     const nextAmount =
       body.amount != null ? roundMoney(Number(body.amount)) : oldAmount;
@@ -1232,6 +1289,17 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (payment.sessionId) {
       const session = store.sessions.find((s) => s.id === payment.sessionId);
       if (session) {
+        if (body.discount != null) {
+          const discount = roundMoney(Math.max(0, Number(body.discount) || 0));
+          const extras = sessionSales(session.id).reduce((s, x) => s + x.total, 0);
+          const snookerFinal = applyAdjustments(
+            session.automaticAmount,
+            discount,
+            session.manualAdjustment || 0,
+          );
+          session.discount = discount;
+          session.finalAmount = roundMoney(snookerFinal + extras);
+        }
         session.paidAmount = roundMoney(Math.max(0, session.paidAmount - oldAmount + nextAmount));
         session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
         session.paymentStatus = derivePaymentStatus(
