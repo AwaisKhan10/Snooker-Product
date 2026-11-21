@@ -1,10 +1,9 @@
-import ExcelJS from "exceljs";
-
 /** Build a workbook from plain row objects and trigger a browser download. */
 export async function downloadXlsx(
   filename: string,
   sheets: Array<{ name: string; rows: Record<string, unknown>[] }>,
 ) {
+  const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   for (const sheet of sheets) {
     const ws = wb.addWorksheet(sheet.name);
