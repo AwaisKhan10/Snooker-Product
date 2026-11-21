@@ -8,6 +8,7 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
+import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 
@@ -183,16 +184,16 @@ export default function ProductsPage() {
           <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">{t.products.costPrice}
-          <input className="input" type="number" min={0} value={form.costPrice} onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value) })} />
+          <NumberField min={0} value={form.costPrice} onChange={(n) => setForm({ ...form, costPrice: Math.max(0, n) })} />
         </label>
         <label className="grid gap-1 text-sm">{t.products.salePrice}
-          <input className="input" type="number" min={0} value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} />
+          <NumberField min={0} value={form.price} onChange={(n) => setForm({ ...form, price: Math.max(0, n) })} />
         </label>
         <label className="grid gap-1 text-sm">{t.products.category}
           <input className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">{t.products.stock}
-          <input className="input" type="number" value={form.stock} onChange={(e) => setForm({ ...form, stock: Number(e.target.value) })} />
+          <NumberField value={form.stock} onChange={(n) => setForm({ ...form, stock: Math.max(0, n) })} />
         </label>
       </FormDialog>
     </AppShell>

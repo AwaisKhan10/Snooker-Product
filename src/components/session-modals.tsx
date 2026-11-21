@@ -2,11 +2,20 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
-import { applyAdjustments, calculateBill, formatDuration, roundMoney, type BillingMethod } from "@/lib/billing";
+import {
+  applyAdjustments,
+  calculateBill,
+  calculateBillFromDuration,
+  durationMsFromAmount,
+  formatDuration,
+  roundMoney,
+  type BillingMethod,
+} from "@/lib/billing";
 import { money } from "@/lib/format";
 import { api } from "@/lib/client-api";
 import { useI18n } from "@/i18n/provider";
 import { SelectField } from "@/components/select-field";
+import { NumberField } from "@/components/number-field";
 import { Snackbar, type SnackbarState } from "@/components/snackbar";
 import { LoadingButton } from "@/components/loading-button";
 import { useToast } from "@/components/toast";
@@ -215,6 +224,8 @@ export function StopModal({
   const [pausedMs, setPausedMs] = useState(0);
   const [closeCustomerName, setCloseCustomerName] = useState("");
   const [closeCustomerPhone, setCloseCustomerPhone] = useState("");
+  const [debtBucket, setDebtBucket] = useState<"PENDING" | "QARZA">("PENDING");
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const paidTouched = useRef(false);
 
   function showSnack(message: string) {
@@ -248,6 +259,7 @@ export function StopModal({
     setManualQty(1);
     setCloseCustomerName(session.customer?.name && session.customer.name !== "Walk-in" ? session.customer.name : "");
     setCloseCustomerPhone("");
+    setDebtBucket("PENDING");
     setSales(session.sales ?? []);
     setLiveStatus(session.status ?? "ACTIVE");
     setPausedAt(session.pausedAt ?? null);
@@ -329,6 +341,23 @@ export function StopModal({
     }
   }
 
+  async function removeSale(saleId?: string) {
+    if (!saleId) return;
+    setRemovingId(saleId);
+    try {
+      await api("/api/products/sell", {
+        method: "DELETE",
+        body: JSON.stringify({ saleId }),
+      });
+      await refreshSales(session!.id);
+      onDone(null);
+    } catch (e) {
+      showSnack(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
   function setPaidAmount(value: number) {
     paidTouched.current = true;
     const next = Number.isFinite(value) ? Math.max(0, Math.min(finalAmount, roundMoney(value))) : 0;
@@ -359,9 +388,16 @@ export function StopModal({
           adjustmentReason: reason,
           customerName: closeCustomerName.trim() || undefined,
           customerPhone: closeCustomerPhone.trim() || undefined,
+          debtBucket: left > 0 ? debtBucket : "NONE",
         }),
       });
-      toast(left > 0 ? t.session.sentToQarza : t.common.saved);
+      toast(
+        left > 0
+          ? debtBucket === "QARZA"
+            ? t.session.sentToQarza
+            : t.session.sentToPending
+          : t.common.saved,
+      );
       onDone(res.session);
       onClose();
     } catch (e) {
@@ -405,14 +441,12 @@ export function StopModal({
         </div>
         <label className="grid gap-1 text-sm mb-3">
           {t.session.discount}
-          <input
-            className="input"
-            type="number"
+          <NumberField
             min={0}
             step="1"
             placeholder="e.g. 50"
             value={discount}
-            onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+            onChange={(n) => setDiscount(Math.max(0, n))}
           />
         </label>
         <label className="grid gap-1 text-sm mb-3">
@@ -441,20 +475,18 @@ export function StopModal({
               />
               <input
                 className="input"
-                type="number"
-                min={0}
-                step="1"
+                type="text"
+                inputMode="decimal"
                 placeholder={t.session.itemPrice}
                 value={manualPrice}
                 onChange={(e) => setManualPrice(e.target.value)}
               />
-              <input
-                className="input"
-                type="number"
+              <NumberField
                 min={1}
+                emptyValue={1}
                 placeholder={t.session.qty}
                 value={manualQty}
-                onChange={(e) => setManualQty(Number(e.target.value))}
+                onChange={(n) => setManualQty(Math.max(1, n))}
               />
               <LoadingButton className="btn-felt" loading={adding} disabled={!manualName.trim() || manualPrice === ""} onClick={addManualItem}>
                 {t.session.addItem}
@@ -470,6 +502,7 @@ export function StopModal({
                     <th>{t.session.itemName}</th>
                     <th>{t.session.qty}</th>
                     <th>{t.session.itemPrice}</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -478,6 +511,17 @@ export function StopModal({
                       <td>{line.product?.name ?? "Item"}</td>
                       <td>{line.quantity ?? 1}</td>
                       <td>{money(line.total, currency)}</td>
+                      <td>
+                        {line.id ? (
+                          <LoadingButton
+                            className="btn-ghost !min-h-8 !px-2 text-xs"
+                            loading={removingId === line.id}
+                            onClick={() => removeSale(line.id)}
+                          >
+                            {t.session.removeItem}
+                          </LoadingButton>
+                        ) : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -518,20 +562,30 @@ export function StopModal({
 
           <label className="grid gap-1 text-sm">
             {t.session.paidNow}
-            <input
-              className="input"
-              type="number"
+            <NumberField
               min={0}
               max={finalAmount}
               value={paid}
-              onChange={(e) => setPaidAmount(Number(e.target.value))}
+              onChange={(n) => setPaidAmount(n)}
             />
           </label>
 
           {remaining > 0 ? (
-            <p className="text-sm text-[#d4af37]">
-              {t.session.qarzaHint.replace("{amount}", money(remaining, currency))}
-            </p>
+            <>
+              <p className="text-sm text-[#d4af37]">
+                {t.session.qarzaHint.replace("{amount}", money(remaining, currency))}
+              </p>
+              <label className="grid gap-1 text-sm">
+                {t.session.placeRemainder}
+                <SelectField
+                  value={debtBucket}
+                  onChange={(e) => setDebtBucket(e.target.value as "PENDING" | "QARZA")}
+                >
+                  <option value="PENDING">{t.session.placePending}</option>
+                  <option value="QARZA">{t.session.placeQarza}</option>
+                </SelectField>
+              </label>
+            </>
           ) : (
             <p className="text-sm" style={{ color: "var(--muted)" }}>{t.session.fullyPaidHint}</p>
           )}
@@ -555,10 +609,12 @@ export function ManualSessionModal({
   open,
   onClose,
   onDone,
+  mode = "past",
 }: {
   open: boolean;
   onClose: () => void;
   onDone: () => void;
+  mode?: "past" | "payment";
 }) {
   const { t } = useI18n();
   const toast = useToast();
@@ -569,29 +625,36 @@ export function ManualSessionModal({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [startAt, setStartAt] = useState("");
-  const [endAt, setEndAt] = useState("");
+  const [minutes, setMinutes] = useState(60);
+  const [billAmount, setBillAmount] = useState(0);
   const [paid, setPaid] = useState(0);
   const [discount, setDiscount] = useState(0);
   const [payMethod, setPayMethod] = useState<PaymentMethod>("CASH");
+  const [debtBucket, setDebtBucket] = useState<"PENDING" | "QARZA">("PENDING");
+  const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [currency, setCurrency] = useState("Rs.");
   const [billingMethod, setBillingMethod] = useState<BillingMethod>("PER_MINUTE");
   const [error, setError] = useState("");
   const paidTouched = useRef(false);
+  const syncLock = useRef<"minutes" | "amount" | null>(null);
 
   useEffect(() => {
     if (!open) return;
     paidTouched.current = false;
+    syncLock.current = null;
     const now = new Date();
-    const hourAgo = new Date(now.getTime() - 60 * 60_000);
-    setStartAt(toLocalInputValue(hourAgo));
-    setEndAt(toLocalInputValue(now));
+    setStartAt(toLocalInputValue(now));
+    setMinutes(60);
+    setBillAmount(0);
     setCustomerId("");
     setName("");
     setPhone("");
     setPaid(0);
     setDiscount(0);
+    setReason("");
+    setDebtBucket("PENDING");
     setPayMethod("CASH");
     setNotes("");
     setError("");
@@ -610,21 +673,46 @@ export function ManualSessionModal({
 
   const table = tables.find((x) => x.id === tableId);
   const startDate = fromLocalInputValue(startAt);
-  const endDate = fromLocalInputValue(endAt);
-  const preview = startDate && endDate && table && endDate > startDate
-    ? calculateBill(startDate, endDate, table.hourlyRate, billingMethod)
-    : null;
+  const durationMs = Math.max(0, Math.round(minutes * 60_000));
+  const endDate = startDate ? new Date(startDate.getTime() + durationMs) : null;
+  const preview =
+    table && durationMs > 0
+      ? calculateBillFromDuration(durationMs, table.hourlyRate, billingMethod)
+      : null;
   const finalAmount = preview ? applyAdjustments(preview.automaticAmount, discount, 0) : 0;
+  const remaining = Math.max(0, roundMoney(finalAmount - paid));
+
+  useEffect(() => {
+    if (!open || !table) return;
+    if (syncLock.current === "amount") return;
+    const next = calculateBillFromDuration(durationMs, table.hourlyRate, billingMethod).automaticAmount;
+    setBillAmount(next);
+  }, [open, table, durationMs, billingMethod]);
 
   useEffect(() => {
     if (!open || !preview) return;
     if (!paidTouched.current) setPaid(finalAmount);
   }, [open, finalAmount, preview]);
 
+  function onMinutesChange(value: number) {
+    const next = Math.max(0, Number.isFinite(value) ? value : 0);
+    syncLock.current = "minutes";
+    setMinutes(next);
+  }
+
+  function onAmountChange(value: number) {
+    if (!table) return;
+    const next = Math.max(0, Number.isFinite(value) ? roundMoney(value) : 0);
+    syncLock.current = "amount";
+    setBillAmount(next);
+    const ms = durationMsFromAmount(next, table.hourlyRate, billingMethod);
+    setMinutes(Math.max(0, Math.round(ms / 60_000)));
+  }
+
   if (!open) return null;
 
   async function save() {
-    if (!startDate || !endDate || !tableId) return;
+    if (!startDate || !endDate || !tableId || !preview) return;
     setBusy(true);
     setError("");
     try {
@@ -639,12 +727,20 @@ export function ManualSessionModal({
           startTime: startDate.toISOString(),
           endTime: endDate.toISOString(),
           discount,
+          adjustmentReason: reason.trim() || undefined,
           paidAmount: paid,
           paymentMethod: payMethod,
           notes: notes || undefined,
+          debtBucket: remaining > 0 ? debtBucket : "NONE",
         }),
       });
-      toast(t.common.saved);
+      toast(
+        remaining > 0
+          ? debtBucket === "QARZA"
+            ? t.session.sentToQarza
+            : t.session.sentToPending
+          : t.common.saved,
+      );
       onDone();
       onClose();
     } catch (e) {
@@ -654,17 +750,20 @@ export function ManualSessionModal({
     }
   }
 
+  const title = mode === "payment" ? t.session.addPayment : t.session.addPast;
+  const hint = mode === "payment" ? t.session.addPaymentHint : t.session.addPastHint;
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-xl font-bold mb-1">{t.session.addPast}</h3>
-        <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>{t.session.addPastHint}</p>
+        <h3 className="text-xl font-bold mb-1">{title}</h3>
+        <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>{hint}</p>
 
         <label className="grid gap-1 text-sm mb-3">
           {t.table.table}
           <SelectField value={tableId} onChange={(e) => setTableId(e.target.value)}>
             {tables.map((tb) => (
-              <option key={tb.id} value={tb.id}>{tb.name}</option>
+              <option key={tb.id} value={tb.id}>{tb.name} · {money(tb.hourlyRate, currency)}{t.table.perHour}</option>
             ))}
           </SelectField>
         </label>
@@ -689,10 +788,27 @@ export function ManualSessionModal({
           {t.session.startAt}
           <input className="input" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
         </label>
-        <label className="grid gap-1 text-sm mb-3">
-          {t.session.endAt}
-          <input className="input" type="datetime-local" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
-        </label>
+
+        <div className="grid sm:grid-cols-2 gap-3 mb-3">
+          <label className="grid gap-1 text-sm">
+            {t.session.playMinutes}
+            <NumberField
+              min={0}
+              step="1"
+              value={minutes}
+              onChange={(n) => onMinutesChange(n)}
+            />
+          </label>
+          <label className="grid gap-1 text-sm">
+            {t.session.billAmount}
+            <NumberField
+              min={0}
+              step="1"
+              value={billAmount}
+              onChange={(n) => onAmountChange(n)}
+            />
+          </label>
+        </div>
 
         {preview && (
           <div className="grid grid-cols-2 gap-3 mb-3 text-sm">
@@ -703,22 +819,47 @@ export function ManualSessionModal({
 
         <label className="grid gap-1 text-sm mb-3">
           {t.session.discount}
-          <input className="input" type="number" min={0} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+          <NumberField min={0} value={discount} onChange={(n) => setDiscount(Math.max(0, n))} />
         </label>
+        {discount > 0 ? (
+          <label className="grid gap-1 text-sm mb-3">
+            {t.session.reason}
+            <input
+              className="input"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Customer discount"
+            />
+          </label>
+        ) : null}
         <label className="grid gap-1 text-sm mb-3">
-          {t.session.paid}
-          <input
-            className="input"
-            type="number"
+          {t.session.paidNow}
+          <NumberField
             min={0}
             value={paid}
-            onChange={(e) => {
+            onChange={(n) => {
               paidTouched.current = true;
-              setPaid(Number(e.target.value));
+              setPaid(Math.max(0, n));
             }}
           />
         </label>
         {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
+
+        {remaining > 0 ? (
+          <label className="grid gap-1 text-sm mb-3">
+            {t.session.placeRemainder}
+            <SelectField
+              value={debtBucket}
+              onChange={(e) => setDebtBucket(e.target.value as "PENDING" | "QARZA")}
+            >
+              <option value="PENDING">{t.session.placePending}</option>
+              <option value="QARZA">{t.session.placeQarza}</option>
+            </SelectField>
+          </label>
+        ) : (
+          <p className="text-sm mb-3" style={{ color: "var(--muted)" }}>{t.session.placePaid}</p>
+        )}
+
         <label className="grid gap-1 text-sm mb-4">
           {t.session.notes}
           <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -727,7 +868,7 @@ export function ManualSessionModal({
 
         <div className="flex gap-2 justify-end">
           <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
-          <LoadingButton className="btn-gold" loading={busy} disabled={!preview} onClick={save}>{t.session.addPast}</LoadingButton>
+          <LoadingButton className="btn-gold" loading={busy} disabled={!preview} onClick={save}>{title}</LoadingButton>
         </div>
       </div>
     </div>

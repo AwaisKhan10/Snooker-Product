@@ -60,6 +60,17 @@ type Report = {
     customer?: { name: string } | null;
     table?: { name: string } | null;
   }>;
+  discountRows?: Array<{
+    id: string;
+    discount: number;
+    discountReason?: string | null;
+    automaticAmount: number;
+    finalAmount: number;
+    endTime?: string | null;
+    startTime?: string;
+    customer?: { name: string } | null;
+    table?: { name: string } | null;
+  }>;
 };
 
 function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
@@ -160,6 +171,23 @@ function ReportsInner() {
     [filteredMethods],
   );
 
+  const filteredDiscounts = useMemo(() => {
+    const rows = report?.discountRows ?? [];
+    const needle = q.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter((d) => {
+      const hay = [
+        d.customer?.name ?? "",
+        d.table?.name ?? "",
+        d.discountReason ?? "",
+        String(d.discount),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(needle);
+    });
+  }, [report, q]);
+
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
   const tot = report?.totals;
 
@@ -191,6 +219,18 @@ function ReportsInner() {
             Final: d.finalAmount,
             Paid: d.paidAmount,
             Status: d.paymentStatus,
+          })),
+        },
+        {
+          name: "Discounts",
+          rows: (report.discountRows ?? []).map((d) => ({
+            Date: format(new Date(d.endTime || d.startTime || Date.now()), "dd MMM yyyy hh:mm a"),
+            Customer: d.customer?.name ?? "Walk-in",
+            Table: d.table?.name ?? "",
+            AutoBill: d.automaticAmount,
+            Discount: d.discount,
+            Reason: d.discountReason ?? "",
+            Final: d.finalAmount,
           })),
         },
       ]);
@@ -302,6 +342,45 @@ function ReportsInner() {
               {filteredPayments.length === 0 && (
                 <tr>
                   <td colSpan={6} style={{ color: "var(--muted)" }}>{t.common.noData}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="kpi mb-6">
+        <h3 className="mb-3 font-semibold">{t.reports.discountList}</h3>
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>{t.table.customer}</th>
+                <th>{t.table.table}</th>
+                <th>{t.session.autoBill}</th>
+                <th>{t.session.discountCol}</th>
+                <th>{t.session.discountReasonCol}</th>
+                <th>{t.session.final}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredDiscounts.map((d) => (
+                <tr key={d.id}>
+                  <td>{format(new Date(d.endTime || d.startTime || Date.now()), "dd MMM hh:mm a")}</td>
+                  <td>{d.customer?.name ?? "Walk-in"}</td>
+                  <td>{d.table?.name ?? "—"}</td>
+                  <td>{money(d.automaticAmount)}</td>
+                  <td>{money(d.discount)}</td>
+                  <td className="max-w-[14rem] truncate" title={d.discountReason ?? ""}>
+                    {d.discountReason || "—"}
+                  </td>
+                  <td>{money(d.finalAmount)}</td>
+                </tr>
+              ))}
+              {filteredDiscounts.length === 0 && (
+                <tr>
+                  <td colSpan={7} style={{ color: "var(--muted)" }}>{q.trim() ? t.common.noData : "—"}</td>
                 </tr>
               )}
             </tbody>

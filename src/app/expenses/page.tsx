@@ -9,6 +9,7 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
+import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 
@@ -128,7 +129,7 @@ export default function ExpensesPage() {
           </SelectField>
         </label>
         <label className="grid gap-1 text-sm">{t.expense.amount}
-          <input className="input" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} />
+          <NumberField value={form.amount} onChange={(n) => setForm({ ...form, amount: Math.max(0, n) })} />
         </label>
         <label className="grid gap-1 text-sm">{t.expense.date}
           <input className="input" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />

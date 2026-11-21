@@ -5,7 +5,9 @@ import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { SelectField } from "@/components/select-field";
 import { FormDialog } from "@/components/form-dialog";
+import { NumberField } from "@/components/number-field";
 import { ReceivePaymentModal, type ReceivePending } from "@/components/receive-payment-modal";
+import { ManualSessionModal } from "@/components/session-modals";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
@@ -30,6 +32,7 @@ type PaymentSession = {
   durationMs: number;
   automaticAmount: number;
   discount: number;
+  discountReason?: string | null;
   manualAdjustment?: number;
   finalAmount: number;
   paidAmount: number;
@@ -71,6 +74,7 @@ export default function PaymentsPage() {
   const [filterMethod, setFilterMethod] = useState("");
   const [receiveFor, setReceiveFor] = useState<Pending | null>(null);
   const [receiving, setReceiving] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [undoingId, setUndoingId] = useState<string | null>(null);
   const [editFor, setEditFor] = useState<Payment | null>(null);
@@ -126,7 +130,7 @@ export default function PaymentsPage() {
     setEditDiscount(p.session?.discount ?? 0);
     setEditAmount(p.amount);
     setEditMethod((p.method.toUpperCase() as PaymentMethod) || "CASH");
-    setEditReason("");
+    setEditReason(p.session?.discountReason ?? "");
   }
 
   function setEditPaid(value: number) {
@@ -136,8 +140,11 @@ export default function PaymentsPage() {
 
   return (
     <AppShell>
-      <div className="page-head">
+      <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.nav.payments}</h1>
+        <LoadingButton className="btn-gold" onClick={() => setAddOpen(true)}>
+          {t.session.addPayment}
+        </LoadingButton>
       </div>
 
       <h2 className="font-semibold mb-3">{t.payment.debts}</h2>
@@ -277,12 +284,19 @@ export default function PaymentsPage() {
         </table>
       </div>
 
+      <ManualSessionModal
+        open={addOpen}
+        mode="payment"
+        onClose={() => setAddOpen(false)}
+        onDone={load}
+      />
+
       <ReceivePaymentModal
         open={!!receiveFor}
         pending={receiveFor}
         saving={receiving}
         onClose={() => setReceiveFor(null)}
-        onSubmit={async ({ amount, method, discount }) => {
+        onSubmit={async ({ amount, method, discount, discountReason }) => {
           if (!receiveFor) return;
           setReceiving(true);
           try {
@@ -293,6 +307,7 @@ export default function PaymentsPage() {
                 amount,
                 method,
                 discount,
+                adjustmentReason: discountReason || undefined,
               }),
             });
             toast(t.common.paymentReceived);
@@ -324,6 +339,7 @@ export default function PaymentsPage() {
                     amount: editAmount,
                     method: editMethod,
                     discount: editSession ? editDiscount : undefined,
+                    adjustmentReason: editSession && editDiscount > 0 ? editReason.trim() || undefined : undefined,
                   }),
                 });
                 toast(t.common.updated);
@@ -392,15 +408,13 @@ export default function PaymentsPage() {
 
             <label className="grid gap-1 text-sm">
               {t.session.discount}
-              <input
-                className="input"
-                type="number"
+              <NumberField
                 min={0}
                 step="1"
                 placeholder="e.g. 50"
                 value={editDiscount}
-                onChange={(e) => {
-                  const next = Math.max(0, Number(e.target.value) || 0);
+                onChange={(n) => {
+                  const next = Math.max(0, n);
                   setEditDiscount(next);
                   const snooker = applyAdjustments(
                     editSession.automaticAmount,
@@ -459,13 +473,11 @@ export default function PaymentsPage() {
 
               <label className="grid gap-1 text-sm">
                 {t.session.paidNow}
-                <input
-                  className="input"
-                  type="number"
+                <NumberField
                   min={0}
                   max={editFinal}
                   value={editAmount}
-                  onChange={(e) => setEditPaid(Number(e.target.value))}
+                  onChange={(n) => setEditPaid(n)}
                 />
               </label>
 
@@ -481,12 +493,10 @@ export default function PaymentsPage() {
         ) : (
           <label className="grid gap-1 text-sm">
             {t.expense.amount}
-            <input
-              className="input"
-              type="number"
+            <NumberField
               min={0}
               value={editAmount}
-              onChange={(e) => setEditAmount(Number(e.target.value))}
+              onChange={(n) => setEditAmount(Math.max(0, n))}
             />
           </label>
         )}

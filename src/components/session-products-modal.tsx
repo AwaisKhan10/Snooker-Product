@@ -36,6 +36,7 @@ export function SessionProductsModal({
   const [manualName, setManualName] = useState("");
   const [manualPrice, setManualPrice] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   async function refresh() {
     if (!sessionId) return;
@@ -96,6 +97,24 @@ export function SessionProductsModal({
     }
   }
 
+  async function removeSale(saleId?: string) {
+    if (!saleId) return;
+    setRemovingId(saleId);
+    try {
+      await api("/api/products/sell", {
+        method: "DELETE",
+        body: JSON.stringify({ saleId }),
+      });
+      toast(t.common.deleted);
+      await refresh();
+      onDone();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
   return (
     <FormDialog
       open={open}
@@ -134,8 +153,8 @@ export function SessionProductsModal({
           />
           <input
             className="input"
-            type="number"
-            min={0}
+            type="text"
+            inputMode="decimal"
             placeholder={t.session.itemPrice}
             value={manualPrice}
             onChange={(e) => setManualPrice(e.target.value)}
@@ -159,6 +178,7 @@ export function SessionProductsModal({
                 <th>{t.session.itemName}</th>
                 <th>{t.session.qty}</th>
                 <th>{t.session.itemPrice}</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -167,6 +187,17 @@ export function SessionProductsModal({
                   <td>{line.product?.name ?? "Item"}</td>
                   <td>{line.quantity ?? 1}</td>
                   <td>{money(line.total, currency)}</td>
+                  <td>
+                    {line.id ? (
+                      <LoadingButton
+                        className="btn-ghost !min-h-8 !px-2 text-xs"
+                        loading={removingId === line.id}
+                        onClick={() => removeSale(line.id)}
+                      >
+                        {t.session.removeItem}
+                      </LoadingButton>
+                    ) : null}
+                  </td>
                 </tr>
               ))}
             </tbody>

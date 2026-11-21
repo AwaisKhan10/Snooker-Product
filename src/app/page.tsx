@@ -111,11 +111,14 @@ export default function DashboardPage() {
   const kpis = useMemo(() => {
     if (!data) return [];
     const k = data.kpis;
+    const pendingLabel = `${k.todayPendingCount ?? k.pendingCount ?? k.unpaidCount} · ${money(k.todayPendingAmount ?? k.pendingAmount ?? k.unpaidAmount ?? 0, data.currency)}`;
+    const qarzaLabel = `${k.qarzaCount ?? 0} · ${money(k.qarzaAmount ?? 0, data.currency)}`;
     const floor = [
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
       [t.dashboard.playing, k.playing],
-      [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
+      [t.dashboard.todayPending, pendingLabel],
+      [t.dashboard.qarzaTotal, qarzaLabel],
       [t.reports.totalSessions, k.todaySessions],
       [t.reports.totalCustomers, k.todayCustomers],
     ] as Array<[string, string | number]>;
@@ -130,7 +133,8 @@ export default function DashboardPage() {
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
       [t.dashboard.playing, k.playing],
-      [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
+      [t.dashboard.todayPending, pendingLabel],
+      [t.dashboard.qarzaTotal, qarzaLabel],
     ];
   }, [data, t, isAdmin]);
 
@@ -349,7 +353,12 @@ export default function DashboardPage() {
       ) : null}
 
       <div className="kpi mb-6">
-        <h3 className="mb-3 font-semibold">{t.payment.debts}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="font-semibold">{t.payment.pendingTitle}</h3>
+          <a className="text-sm underline" href="/pending" style={{ color: "var(--muted)" }}>
+            {t.nav.pending}
+          </a>
+        </div>
         <div className="table-wrap">
           <table className="data">
             <thead>
@@ -358,6 +367,7 @@ export default function DashboardPage() {
                 <th>{t.table.table}</th>
                 <th>{t.session.remaining}</th>
                 <th>{t.session.paymentStatus}</th>
+                {isAdmin ? <th></th> : null}
               </tr>
             </thead>
             <tbody>
@@ -367,11 +377,37 @@ export default function DashboardPage() {
                   <td>{d.table?.name ?? "—"}</td>
                   <td>{money(d.pendingAmount, data!.currency)}</td>
                   <td>{d.paymentStatus}</td>
+                  {isAdmin ? (
+                    <td>
+                      <LoadingButton
+                        className="btn-felt !min-h-8 text-xs"
+                        loading={busyId === d.id}
+                        onClick={async () => {
+                          if (!confirm(t.payment.confirmMoveQarza)) return;
+                          setBusyId(d.id);
+                          try {
+                            await api("/api/sessions", {
+                              method: "POST",
+                              body: JSON.stringify({ action: "moveToQarza", sessionId: d.id }),
+                            });
+                            toast(t.payment.movedToQarza);
+                            load();
+                          } catch (e) {
+                            toast(e instanceof Error ? e.message : t.common.failed);
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                      >
+                        {t.dashboard.moveToQarza}
+                      </LoadingButton>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
               {(data?.debts?.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={4} style={{ color: "var(--muted)" }}>—</td>
+                  <td colSpan={isAdmin ? 5 : 4} style={{ color: "var(--muted)" }}>—</td>
                 </tr>
               )}
             </tbody>

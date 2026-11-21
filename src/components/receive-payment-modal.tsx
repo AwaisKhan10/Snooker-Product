@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect } from "react";
 import { format } from "date-fns";
 import { FormDialog } from "@/components/form-dialog";
 import { LoadingButton } from "@/components/loading-button";
+import { NumberField } from "@/components/number-field";
 import { SelectField } from "@/components/select-field";
 import { useI18n } from "@/i18n/provider";
 import { applyAdjustments, formatDurationHuman, roundMoney } from "@/lib/billing";
@@ -52,7 +53,12 @@ export function ReceivePaymentModal({
   initialMethod?: PaymentMethod;
   saving: boolean;
   onClose: () => void;
-  onSubmit: (payload: { amount: number; method: PaymentMethod; discount: number }) => void | Promise<void>;
+  onSubmit: (payload: {
+    amount: number;
+    method: PaymentMethod;
+    discount: number;
+    discountReason: string;
+  }) => void | Promise<void>;
 }) {
   const { t } = useI18n();
   const [discount, setDiscount] = useState(0);
@@ -101,7 +107,7 @@ export function ReceivePaymentModal({
         <LoadingButton
           className="btn-gold"
           loading={saving}
-          onClick={() => onSubmit({ amount: payNow, method, discount })}
+          onClick={() => onSubmit({ amount: payNow, method, discount, discountReason: reason.trim() })}
         >
           {t.payment.receive}
         </LoadingButton>
@@ -159,14 +165,12 @@ export function ReceivePaymentModal({
 
       <label className="grid gap-1 text-sm">
         {t.session.discount}
-        <input
-          className="input"
-          type="number"
+        <NumberField
           min={0}
           step="1"
           placeholder="e.g. 50"
           value={discount}
-          onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+          onChange={(n) => setDiscount(Math.max(0, n))}
         />
       </label>
 
@@ -221,16 +225,11 @@ export function ReceivePaymentModal({
 
         <label className="grid gap-1 text-sm">
           {t.session.paidNow}
-          <input
-            className="input"
-            type="number"
+          <NumberField
             min={0}
             max={due}
             value={payNow}
-            onChange={(e) => {
-              const next = Number.isFinite(Number(e.target.value)) ? Math.max(0, roundMoney(Number(e.target.value))) : 0;
-              setPayNow(Math.min(due, next));
-            }}
+            onChange={(n) => setPayNow(Math.min(due, Math.max(0, roundMoney(n))))}
           />
         </label>
 

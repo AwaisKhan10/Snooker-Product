@@ -65,6 +65,35 @@ export function calculateBill(
   return calculateBillFromDuration(durationMs, hourlyRate, method);
 }
 
+/** Inverse: amount → play duration (ms) for the table rate / billing method. */
+export function durationMsFromAmount(
+  amount: number,
+  hourlyRate: number,
+  method: BillingMethod,
+): number {
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(hourlyRate) || hourlyRate <= 0) {
+    return 0;
+  }
+  const exactMinutes = (amount * 60) / hourlyRate;
+  let minutes: number;
+  switch (method) {
+    case "PER_15":
+      minutes = Math.max(15, Math.round(exactMinutes / 15) * 15);
+      break;
+    case "PER_30":
+      minutes = Math.max(30, Math.round(exactMinutes / 30) * 30);
+      break;
+    case "PER_HOUR":
+      minutes = Math.max(60, Math.round(exactMinutes / 60) * 60);
+      break;
+    case "PER_MINUTE":
+    default:
+      minutes = Math.max(1, Math.round(exactMinutes));
+      break;
+  }
+  return Math.round(minutes * 60_000);
+}
+
 export function applyAdjustments(
   automaticAmount: number,
   discount: number,

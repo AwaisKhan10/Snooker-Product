@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { SelectField } from "@/components/select-field";
+import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 
@@ -45,7 +46,7 @@ export default function SettingsPage() {
         <label className="grid gap-1 text-sm">{t.settings.phone}<input className="input" value={form.phone ?? ""} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
         <label className="grid gap-1 text-sm md:col-span-2">{t.settings.address}<input className="input" value={form.address ?? ""} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
         <label className="grid gap-1 text-sm">{t.settings.currency}<input className="input" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })} /></label>
-        <label className="grid gap-1 text-sm">{t.settings.defaultRate}<input className="input" type="number" value={form.defaultHourlyRate} onChange={(e) => setForm({ ...form, defaultHourlyRate: Number(e.target.value) })} /></label>
+        <label className="grid gap-1 text-sm">{t.settings.defaultRate}<NumberField value={form.defaultHourlyRate} onChange={(n) => setForm({ ...form, defaultHourlyRate: Math.max(0, n) })} /></label>
         <h2 className="md:col-span-2 font-semibold mt-2">{t.settings.billing}</h2>
         <label className="grid gap-1 text-sm">{t.settings.billingMethod}
           <SelectField value={form.billingMethod} onChange={(e) => setForm({ ...form, billingMethod: e.target.value })}>
@@ -55,7 +56,7 @@ export default function SettingsPage() {
             <option value="PER_HOUR">{t.settings.perHour}</option>
           </SelectField>
         </label>
-        <label className="grid gap-1 text-sm">{t.settings.tax}<input className="input" type="number" value={form.taxPercent} onChange={(e) => setForm({ ...form, taxPercent: Number(e.target.value) })} /></label>
+        <label className="grid gap-1 text-sm">{t.settings.tax}<NumberField value={form.taxPercent} onChange={(n) => setForm({ ...form, taxPercent: Math.max(0, n) })} /></label>
         <label className="grid gap-1 text-sm md:col-span-2">{t.settings.receiptFooter}<textarea className="input" value={form.receiptFooter ?? ""} onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })} /></label>
         <LoadingButton className="btn-gold md:col-span-2" loading={saving} onClick={async () => {
           setSaving(true);

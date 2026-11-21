@@ -22,6 +22,8 @@ type Session = {
   endTime?: string | null;
   durationMs: number;
   automaticAmount: number;
+  discount?: number;
+  discountReason?: string | null;
   finalAmount: number;
   paymentStatus: string;
   customer?: { id: string; name: string } | null;
@@ -88,6 +90,8 @@ export default function HistoryPage() {
             End: s.endTime ? format(new Date(s.endTime), "hh:mm a") : "",
             Duration: formatDurationHuman(s.durationMs),
             AutoBill: s.automaticAmount,
+            Discount: s.discount ?? 0,
+            DiscountReason: s.discountReason ?? "",
             FinalBill: s.finalAmount,
             Payment: s.paymentStatus,
           })),
@@ -111,13 +115,15 @@ export default function HistoryPage() {
             className="btn-ghost"
             onClick={() => {
               const rows = [
-                ["Date", "Table", "Customer", "DurationMs", "AutoBill", "FinalBill", "Payment"],
+                ["Date", "Table", "Customer", "DurationMs", "AutoBill", "Discount", "DiscountReason", "FinalBill", "Payment"],
                 ...sessions.map((s) => [
                   new Date(s.endTime || s.startTime).toISOString(),
                   s.table?.name ?? "",
                   s.customer?.name ?? "Walk-in",
                   String(s.durationMs),
                   String(s.automaticAmount),
+                  String(s.discount ?? 0),
+                  s.discountReason ?? "",
                   String(s.finalAmount),
                   s.paymentStatus,
                 ]),
@@ -160,6 +166,8 @@ export default function HistoryPage() {
               <th>End</th>
               <th>{t.table.duration}</th>
               <th>{t.session.autoBill}</th>
+              <th>{t.session.discountCol}</th>
+              <th>{t.session.discountReasonCol}</th>
               <th>{t.session.final}</th>
               <th>{t.session.paymentStatus}</th>
             </tr>
@@ -174,6 +182,10 @@ export default function HistoryPage() {
                 <td>{s.endTime ? format(new Date(s.endTime), "hh:mm a") : "—"}</td>
                 <td>{formatDurationHuman(s.durationMs)}</td>
                 <td>{money(s.automaticAmount, currency)}</td>
+                <td>{(s.discount ?? 0) > 0 ? money(s.discount ?? 0, currency) : "—"}</td>
+                <td className="max-w-[12rem] truncate" title={s.discountReason ?? ""}>
+                  {(s.discount ?? 0) > 0 ? (s.discountReason || "—") : "—"}
+                </td>
                 <td>{money(s.finalAmount, currency)}</td>
                 <td>{s.paymentStatus}</td>
               </tr>

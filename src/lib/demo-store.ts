@@ -42,6 +42,8 @@ type Sale = {
   total: number;
   product: { name: string };
 };
+type DebtBucket = "NONE" | "PENDING" | "QARZA";
+
 type Session = {
   id: string;
   customerId: string | null;
@@ -52,16 +54,38 @@ type Session = {
   hourlyRate: number;
   automaticAmount: number;
   discount: number;
+  discountReason: string | null;
   manualAdjustment: number;
   finalAmount: number;
   paidAmount: number;
   pendingAmount: number;
   paymentStatus: string;
+  /** Unpaid remainder: PENDING (daily) until owner moves to QARZA */
+  debtBucket: DebtBucket;
   status: string; // ACTIVE | PAUSED | CLOSED
   pausedAt: string | null;
   pausedMs: number;
   notes: string | null;
 };
+
+function resolveDebtBucket(pendingAmount: number, requested?: unknown): DebtBucket {
+  if (pendingAmount <= 0) return "NONE";
+  const raw = String(requested ?? "PENDING").toUpperCase();
+  return raw === "QARZA" ? "QARZA" : "PENDING";
+}
+
+function isOutstanding(s: Session) {
+  return (
+    s.status === "CLOSED" &&
+    s.pendingAmount > 0 &&
+    (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL")
+  );
+}
+
+function debtBucketOf(s: Session): DebtBucket {
+  if (!isOutstanding(s)) return "NONE";
+  return s.debtBucket === "QARZA" ? "QARZA" : "PENDING";
+}
 
 function isOpenSession(s: Session) {
   return s.status === "ACTIVE" || s.status === "PAUSED";
@@ -180,6 +204,12 @@ function normalizeStore(store: Store): Store {
   for (const s of store.sessions) {
     if (typeof s.pausedMs !== "number") s.pausedMs = 0;
     if (s.pausedAt === undefined) s.pausedAt = null;
+    if (!s.debtBucket) {
+      s.debtBucket = isOutstanding(s) ? "PENDING" : "NONE";
+    } else if (s.pendingAmount <= 0) {
+      s.debtBucket = "NONE";
+    }
+    if (s.discountReason === undefined) s.discountReason = null;
   }
   for (const p of store.products) {
     if (typeof p.costPrice !== "number" || Number.isNaN(p.costPrice)) p.costPrice = 0;
@@ -420,9 +450,15 @@ function dashboard(preset: DatePreset = "today") {
       return d >= from && d <= to;
     })
     .reduce((s, e) => s + e.amount, 0);
-  const unpaid = store.sessions.filter(
-    (s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL") && s.pendingAmount > 0,
-  );
+  const unpaid = store.sessions.filter((s) => isOutstanding(s));
+  const pendingDebts = unpaid.filter((s) => debtBucketOf(s) === "PENDING");
+  const qarzaDebts = unpaid.filter((s) => debtBucketOf(s) === "QARZA");
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayPending = pendingDebts.filter((s) => {
+    const t = new Date(s.endTime ?? s.startTime);
+    return t >= todayStart;
+  });
   const dailyMap = new Map<string, { revenue: number; customers: Set<string> }>();
   const dayMs = 86_400_000;
   const days = Math.max(1, Math.min(62, Math.ceil((to.getTime() - from.getTime()) / dayMs) + 1));
@@ -454,20 +490,29 @@ function dashboard(preset: DatePreset = "today") {
       table: tableById(s.tableId)!,
     }));
 
-  const debts = unpaid
+  const mapDebt = (s: Session) => ({
+    id: s.id,
+    pendingAmount: s.pendingAmount,
+    finalAmount: s.finalAmount,
+    paidAmount: s.paidAmount,
+    paymentStatus: s.paymentStatus,
+    debtBucket: debtBucketOf(s),
+    endTime: s.endTime,
+    customer: customerById(s.customerId),
+    table: tableById(s.tableId),
+  });
+
+  const debts = todayPending
     .slice()
     .sort((a, b) => b.pendingAmount - a.pendingAmount)
     .slice(0, 12)
-    .map((s) => ({
-      id: s.id,
-      pendingAmount: s.pendingAmount,
-      finalAmount: s.finalAmount,
-      paidAmount: s.paidAmount,
-      paymentStatus: s.paymentStatus,
-      endTime: s.endTime,
-      customer: customerById(s.customerId),
-      table: tableById(s.tableId),
-    }));
+    .map(mapDebt);
+
+  const qarzaList = qarzaDebts
+    .slice()
+    .sort((a, b) => b.pendingAmount - a.pendingAmount)
+    .slice(0, 12)
+    .map(mapDebt);
 
   return {
     kpis: {
@@ -482,12 +527,20 @@ function dashboard(preset: DatePreset = "today") {
       todayExpenses: expenses,
       todayProfit: revenue - expenses,
       active: tableRows.filter((t) => t.status === "PLAYING").length,
-      unpaidCount: unpaid.length,
-      unpaidAmount: unpaid.reduce((s, x) => s + x.pendingAmount, 0),
+      unpaidCount: pendingDebts.length,
+      unpaidAmount: pendingDebts.reduce((s, x) => s + x.pendingAmount, 0),
+      pendingCount: pendingDebts.length,
+      pendingAmount: pendingDebts.reduce((s, x) => s + x.pendingAmount, 0),
+      todayPendingCount: todayPending.length,
+      todayPendingAmount: todayPending.reduce((s, x) => s + x.pendingAmount, 0),
+      qarzaCount: qarzaDebts.length,
+      qarzaAmount: qarzaDebts.reduce((s, x) => s + x.pendingAmount, 0),
     },
     tables: tableRows,
     recent,
     debts,
+    pendingDebts: debts,
+    qarzaDebts: qarzaList,
     charts: {
       revenue: [...dailyMap.entries()].map(([date, v]) => ({ date, value: v.revenue })),
       customers: [...dailyMap.entries()].map(([date, v]) => ({ date, value: v.customers.size })),
@@ -567,7 +620,7 @@ function report(preset: DatePreset) {
     paymentByMethodMap.set(method, (paymentByMethodMap.get(method) ?? 0) + p.amount);
   }
   const debts = store.sessions
-    .filter((s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL") && s.pendingAmount > 0)
+    .filter((s) => isOutstanding(s))
     .sort((a, b) => b.pendingAmount - a.pendingAmount)
     .map((s) => ({
       id: s.id,
@@ -575,6 +628,7 @@ function report(preset: DatePreset) {
       finalAmount: s.finalAmount,
       paidAmount: s.paidAmount,
       paymentStatus: s.paymentStatus,
+      debtBucket: debtBucketOf(s),
       endTime: s.endTime,
       customer: customerById(s.customerId),
       table: tableById(s.tableId),
@@ -621,6 +675,21 @@ function report(preset: DatePreset) {
         user: userById(p.userId),
       })),
     debts,
+    discountRows: sessions
+      .filter((s) => s.discount > 0)
+      .slice()
+      .sort((a, b) => +new Date(b.endTime ?? b.startTime) - +new Date(a.endTime ?? a.startTime))
+      .map((s) => ({
+        id: s.id,
+        discount: s.discount,
+        discountReason: s.discountReason,
+        automaticAmount: s.automaticAmount,
+        finalAmount: s.finalAmount,
+        endTime: s.endTime,
+        startTime: s.startTime,
+        customer: customerById(s.customerId),
+        table: tableById(s.tableId),
+      })),
     sessions: sessions.map(decorateSession),
     expenses,
   };
@@ -872,6 +941,18 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ sale });
   }
+  if (path === "/api/products/sell" && method === "DELETE") {
+    const saleId = String(body.saleId || body.id || "");
+    if (!saleId) return fail("Sale id required");
+    const sale = store.sales.find((s) => s.id === saleId);
+    if (!sale) return fail("Sale not found");
+    const product = store.products.find((p) => p.id === sale.productId);
+    if (product) product.stock += sale.quantity;
+    store.sales = store.sales.filter((s) => s.id !== saleId);
+    log(`${user.name} removed sale ${sale.product?.name ?? "item"}`);
+    persist();
+    return ok({ ok: true });
+  }
   if (path === "/api/sessions" && method === "GET") {
     const status = q.get("status");
     const payment = q.get("payment");
@@ -936,11 +1017,13 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         hourlyRate: table.hourlyRate,
         automaticAmount: 0,
         discount: 0,
+        discountReason: null,
         manualAdjustment: 0,
         finalAmount: 0,
         paidAmount: 0,
         pendingAmount: 0,
         paymentStatus: "UNPAID",
+        debtBucket: "NONE",
         status: "ACTIVE",
         pausedAt: null,
         pausedMs: 0,
@@ -1031,10 +1114,15 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       session.durationMs = Math.round(calc.durationMs);
       session.automaticAmount = calc.automaticAmount;
       session.discount = discount;
+      session.discountReason =
+        discount > 0
+          ? String(body.adjustmentReason || body.discountReason || "").trim() || null
+          : null;
       session.finalAmount = finalAmount;
       session.paidAmount = paidAmount;
       session.pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
       session.paymentStatus = derivePaymentStatus(finalAmount, paidAmount, discount);
+      session.debtBucket = resolveDebtBucket(session.pendingAmount, body.debtBucket);
       session.status = "CLOSED";
       session.pausedAt = null;
       session.notes = body.notes ? String(body.notes) : null;
@@ -1053,7 +1141,9 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       }
       log(
         `${user.name} closed ${table?.name ?? "table"}` +
-          (session.pendingAmount > 0 ? ` · qarza Rs.${session.pendingAmount}` : ""),
+          (session.pendingAmount > 0
+            ? ` · ${session.debtBucket.toLowerCase()} Rs.${session.pendingAmount}`
+            : ""),
       );
       persist();
       return ok({ session: decorateSession(session) });
@@ -1099,6 +1189,17 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       persist();
       return ok({ ok: true });
     }
+    if (body.action === "moveToQarza") {
+      if (user.role !== "ADMIN") return fail("Owner only");
+      const session = store.sessions.find((s) => s.id === body.sessionId);
+      if (!session || !isOutstanding(session)) return fail("Pending bill not found");
+      session.debtBucket = "QARZA";
+      log(
+        `${user.name} moved ${tableById(session.tableId)?.name ?? "table"} pending Rs.${session.pendingAmount} to qarza`,
+      );
+      persist();
+      return ok({ session: decorateSession(session) });
+    }
     if (body.action === "manual") {
       const table = store.tables.find((t) => t.id === body.tableId);
       if (!table) return fail("Table not found");
@@ -1134,11 +1235,19 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         hourlyRate: table.hourlyRate,
         automaticAmount: calc.automaticAmount,
         discount,
+        discountReason:
+          discount > 0
+            ? String(body.adjustmentReason || body.discountReason || body.notes || "").trim() || null
+            : null,
         manualAdjustment: 0,
         finalAmount,
         paidAmount,
         pendingAmount: roundMoney(Math.max(0, finalAmount - paidAmount)),
         paymentStatus: derivePaymentStatus(finalAmount, paidAmount, discount),
+        debtBucket: resolveDebtBucket(
+          roundMoney(Math.max(0, finalAmount - paidAmount)),
+          body.debtBucket,
+        ),
         status: "CLOSED",
         pausedAt: null,
         pausedMs: 0,
@@ -1183,6 +1292,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
                   durationMs: session.durationMs,
                   automaticAmount: session.automaticAmount,
                   discount: session.discount,
+                  discountReason: session.discountReason,
                   manualAdjustment: session.manualAdjustment,
                   finalAmount: session.finalAmount,
                   paidAmount: session.paidAmount,
@@ -1195,17 +1305,29 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           };
         }),
       pending: store.sessions
-        .filter(
-          (s) =>
-            s.status === "CLOSED" &&
-            (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL") &&
-            s.pendingAmount > 0,
-        )
+        .filter((s) => isOutstanding(s) && debtBucketOf(s) === "PENDING")
         .sort((a, b) => +new Date(b.endTime ?? b.startTime) - +new Date(a.endTime ?? a.startTime))
         .map((s) => {
           const customer = customerById(s.customerId);
           return {
             ...s,
+            debtBucket: debtBucketOf(s),
+            customerId: s.customerId,
+            customer: customer
+              ? { id: customer.id, name: customer.name, phone: customer.phone }
+              : null,
+            table: tableById(s.tableId),
+            sales: sessionSales(s.id),
+          };
+        }),
+      qarza: store.sessions
+        .filter((s) => isOutstanding(s) && debtBucketOf(s) === "QARZA")
+        .sort((a, b) => +new Date(b.endTime ?? b.startTime) - +new Date(a.endTime ?? a.startTime))
+        .map((s) => {
+          const customer = customerById(s.customerId);
+          return {
+            ...s,
+            debtBucket: debtBucketOf(s),
             customerId: s.customerId,
             customer: customer
               ? { id: customer.id, name: customer.name, phone: customer.phone }
@@ -1229,6 +1351,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       );
       session.discount = discount;
       session.finalAmount = roundMoney(snookerFinal + extras);
+      if (body.adjustmentReason != null || body.discountReason != null) {
+        session.discountReason =
+          discount > 0
+            ? String(body.adjustmentReason || body.discountReason || "").trim() || null
+            : null;
+      } else if (discount <= 0) {
+        session.discountReason = null;
+      }
     }
     const due = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
     const amount = roundMoney(Math.max(0, Math.min(due, Number(body.amount) || 0)));
@@ -1247,6 +1377,10 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     }
     session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
     session.paymentStatus = derivePaymentStatus(session.finalAmount, session.paidAmount, session.discount);
+    session.debtBucket = resolveDebtBucket(
+      session.pendingAmount,
+      session.pendingAmount > 0 ? session.debtBucket || "PENDING" : "NONE",
+    );
     persist();
     return ok({ ok: true });
   }
@@ -1271,9 +1405,10 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
             session.paidAmount,
             session.discount,
           );
+          session.debtBucket = resolveDebtBucket(session.pendingAmount, "PENDING");
         }
       }
-      log(`${user.name} undid payment Rs.${amount} → back to pending/qarza`);
+      log(`${user.name} undid payment Rs.${amount} → back to pending`);
       persist();
       return ok({ ok: true, undone: true });
     }
@@ -1299,6 +1434,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           );
           session.discount = discount;
           session.finalAmount = roundMoney(snookerFinal + extras);
+          if (body.adjustmentReason != null || body.discountReason != null) {
+            session.discountReason =
+              discount > 0
+                ? String(body.adjustmentReason || body.discountReason || "").trim() || null
+                : null;
+          } else if (discount <= 0) {
+            session.discountReason = null;
+          }
         }
         session.paidAmount = roundMoney(Math.max(0, session.paidAmount - oldAmount + nextAmount));
         session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
@@ -1306,6 +1449,10 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           session.finalAmount,
           session.paidAmount,
           session.discount,
+        );
+        session.debtBucket = resolveDebtBucket(
+          session.pendingAmount,
+          session.pendingAmount > 0 ? (body.debtBucket ?? session.debtBucket ?? "PENDING") : "NONE",
         );
       }
     }

@@ -36,8 +36,8 @@ export default function QarzaPage() {
   async function load() {
     setLoading(true);
     try {
-      const d = await api<{ pending: Pending[] }>("/api/payments");
-      setPending(d.pending);
+      const d = await api<{ qarza?: Pending[]; pending: Pending[] }>("/api/payments");
+      setPending(d.qarza ?? []);
     } finally {
       setLoading(false);
     }
@@ -174,7 +174,7 @@ export default function QarzaPage() {
         pending={receiveFor}
         saving={receiving}
         onClose={() => setReceiveFor(null)}
-        onSubmit={async ({ amount, method, discount }) => {
+        onSubmit={async ({ amount, method, discount, discountReason }) => {
           if (!receiveFor) return;
           setReceiving(true);
           try {
@@ -185,6 +185,7 @@ export default function QarzaPage() {
                 amount,
                 method,
                 discount,
+                adjustmentReason: discountReason || undefined,
               }),
             });
             toast(t.common.paymentReceived);

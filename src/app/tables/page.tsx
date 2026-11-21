@@ -9,6 +9,7 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
+import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 
@@ -166,7 +167,7 @@ export default function TablesPage() {
           <input className="input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">{t.table.hourlyRate}
-          <input className="input" type="number" value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })} />
+          <NumberField value={form.hourlyRate} onChange={(n) => setForm({ ...form, hourlyRate: Math.max(0, n) })} />
         </label>
         <label className="grid gap-1 text-sm">{t.table.status}
           <SelectField value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
