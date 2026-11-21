@@ -5,7 +5,6 @@ import { AppShell } from "@/components/shell";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
-import { downloadDemoBackup } from "@/lib/demo-store";
 import { SelectField } from "@/components/select-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
@@ -71,7 +70,26 @@ export default function SettingsPage() {
             setSaving(false);
           }
         }}>{saved ? t.settings.saved : t.settings.save}</LoadingButton>
-        <button type="button" className="btn btn-felt text-center" onClick={downloadDemoBackup}>Database backup (JSON)</button>
+        <button
+          type="button"
+          className="btn btn-felt text-center"
+          onClick={async () => {
+            try {
+              const data = await api<unknown>("/api/backup");
+              const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(blob);
+              a.download = "snooker-backup.json";
+              a.click();
+              URL.revokeObjectURL(a.href);
+              toast(t.common.saved);
+            } catch (e) {
+              toast(e instanceof Error ? e.message : t.common.failed);
+            }
+          }}
+        >
+          Database backup (JSON)
+        </button>
       </div>
     </AppShell>
   );

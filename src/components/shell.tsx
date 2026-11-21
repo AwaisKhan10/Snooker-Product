@@ -26,7 +26,6 @@ import { useTheme } from "@/components/theme";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/format";
-import { clearDemoSession } from "@/lib/demo-store";
 import { SelectField } from "@/components/select-field";
 import { ToastProvider } from "@/components/toast";
 
@@ -70,7 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [menuOpen]);
 
   async function logout() {
-    clearDemoSession();
+    await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }

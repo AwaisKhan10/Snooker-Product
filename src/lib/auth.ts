@@ -1,7 +1,5 @@
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { cookies } from "next/headers";
-import bcrypt from "bcryptjs";
-import { db } from "./db";
 
 export type AuthUser = {
   id: string;
@@ -10,20 +8,12 @@ export type AuthUser = {
   role: "ADMIN" | "STAFF";
 };
 
-const COOKIE = "sc_session";
+export const AUTH_COOKIE = "sc_session";
 
 function secret() {
   const s = process.env.AUTH_SECRET;
   if (!s) throw new Error("AUTH_SECRET is not set");
   return new TextEncoder().encode(s);
-}
-
-export async function hashPassword(password: string) {
-  return bcrypt.hash(password, 10);
-}
-
-export async function verifyPassword(password: string, hash: string) {
-  return bcrypt.compare(password, hash);
 }
 
 export async function createSessionToken(user: AuthUser) {
@@ -52,7 +42,7 @@ export async function readSessionToken(token: string): Promise<AuthUser | null> 
 export async function setAuthCookie(user: AuthUser) {
   const token = await createSessionToken(user);
   const jar = await cookies();
-  jar.set(COOKIE, token, {
+  jar.set(AUTH_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -63,23 +53,14 @@ export async function setAuthCookie(user: AuthUser) {
 
 export async function clearAuthCookie() {
   const jar = await cookies();
-  jar.delete(COOKIE);
+  jar.delete(AUTH_COOKIE);
 }
 
 export async function getCurrentUser(): Promise<AuthUser | null> {
   const jar = await cookies();
-  const token = jar.get(COOKIE)?.value;
+  const token = jar.get(AUTH_COOKIE)?.value;
   if (!token) return null;
-  const session = await readSessionToken(token);
-  if (!session) return null;
-  const user = await db.user.findUnique({ where: { id: session.id } });
-  if (!user || !user.active) return null;
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role === "ADMIN" ? "ADMIN" : "STAFF",
-  };
+  return readSessionToken(token);
 }
 
 export function requireRole(user: AuthUser, roles: Array<"ADMIN" | "STAFF">) {

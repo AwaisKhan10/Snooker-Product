@@ -4,7 +4,6 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CircleDot, Eye, EyeOff } from "lucide-react";
 import { useI18n } from "@/i18n/provider";
-import { demoLogin, persistDemoSession } from "@/lib/demo-store";
 import { SelectField } from "@/components/select-field";
 
 export default function LoginPage() {
@@ -21,7 +20,13 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      persistDemoSession(demoLogin(email, password));
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Login failed");
       router.push("/");
       router.refresh();
     } catch {

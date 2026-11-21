@@ -6,7 +6,6 @@ import { AppShell } from "@/components/shell";
 import { ManualSessionModal } from "@/components/session-modals";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
-import { downloadDemoCsv } from "@/lib/demo-store";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { downloadXlsx } from "@/lib/excel";
@@ -108,7 +107,30 @@ export default function HistoryPage() {
           <LoadingButton className="btn-felt" onClick={() => setManualOpen(true)}>{t.session.addPast}</LoadingButton>
           <LoadingButton className="btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</LoadingButton>
           <LoadingButton className="btn-gold" loading={exporting} onClick={excel}>{t.reports.exportExcel}</LoadingButton>
-          <LoadingButton className="btn-ghost" onClick={downloadDemoCsv}>{t.reports.exportCsv}</LoadingButton>
+          <LoadingButton
+            className="btn-ghost"
+            onClick={() => {
+              const rows = [
+                ["Date", "Table", "Customer", "DurationMs", "AutoBill", "FinalBill", "Payment"],
+                ...sessions.map((s) => [
+                  new Date(s.endTime || s.startTime).toISOString(),
+                  s.table?.name ?? "",
+                  s.customer?.name ?? "Walk-in",
+                  String(s.durationMs),
+                  String(s.automaticAmount),
+                  String(s.finalAmount),
+                  s.paymentStatus,
+                ]),
+              ];
+              const csv = rows.map((r) => r.join(",")).join("\n");
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+              a.download = "sessions.csv";
+              a.click();
+            }}
+          >
+            {t.reports.exportCsv}
+          </LoadingButton>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 mb-4">

@@ -311,6 +311,7 @@ function seed(): Store {
 }
 
 let memory: Store | null = null;
+let requestUser: DemoUser | null = null;
 
 function normalizeStore(store: Store): Store {
   for (const s of store.sessions) {
@@ -323,6 +324,19 @@ function normalizeStore(store: Store): Store {
     if (open && table.status !== "PLAYING") table.status = "PLAYING";
   }
   return store;
+}
+
+/** Server/Firestore: inject store for this request. Pass null to force a fresh seed. */
+export function hydrateDemoStore(store: Store | null) {
+  memory = store ? normalizeStore(structuredClone(store)) : seed();
+}
+
+export function snapshotDemoStore(): Store {
+  return structuredClone(load());
+}
+
+export function setDemoRequestUser(user: DemoUser | null) {
+  requestUser = user;
 }
 
 function load(): Store {
@@ -349,8 +363,10 @@ function load(): Store {
 }
 
 function persist() {
-  if (typeof window === "undefined" || !memory) return;
-  localStorage.setItem(STORE_KEY, JSON.stringify(memory));
+  if (!memory) return;
+  if (typeof window !== "undefined") {
+    localStorage.setItem(STORE_KEY, JSON.stringify(memory));
+  }
 }
 
 function userById(id: string | null | undefined) {
@@ -370,6 +386,7 @@ function sessionSales(sessionId: string) {
 }
 
 function currentUser(): DemoUser {
+  if (requestUser) return requestUser;
   return readDemoUser() ?? USERS[0];
 }
 

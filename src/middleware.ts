@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const DEMO_COOKIE = "sc_demo";
+const AUTH_COOKIE = "sc_session";
 
 const PUBLIC = ["/login"];
 
@@ -9,12 +9,13 @@ export function middleware(req: NextRequest) {
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon") ||
+    pathname.startsWith("/api/") ||
     pathname.includes(".")
   ) {
     return NextResponse.next();
   }
 
-  const authed = req.cookies.get(DEMO_COOKIE)?.value === "1";
+  const authed = Boolean(req.cookies.get(AUTH_COOKIE)?.value);
 
   if (pathname === "/login") {
     if (authed) return NextResponse.redirect(new URL("/", req.url));
