@@ -9,8 +9,8 @@ import { SelectField } from "@/components/select-field";
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
   const router = useRouter();
-  const [email, setEmail] = useState("admin@snooker.club");
-  const [password, setPassword] = useState("admin123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -114,10 +114,6 @@ export default function LoginPage() {
           <button className="btn btn-gold w-full" disabled={loading}>
             {loading ? t.common.loading : t.login.submit}
           </button>
-          <p className="mt-4 text-xs" style={{ color: "var(--muted)" }}>
-            Admin: admin@snooker.club / admin123<br />
-            Staff: staff@snooker.club / staff123
-          </p>
         </form>
       </section>
     </div>
