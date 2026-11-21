@@ -102,6 +102,7 @@ export const en = {
     qty: "Qty",
     addItem: "Add",
     itemAdded: "{name} added",
+    addProducts: "Add product",
     startAt: "Start time",
     startAtHint: "Use if players already started before you logged it",
     addPast: "Add past session",
@@ -126,6 +127,7 @@ export const en = {
     byMethod: "Received by method",
     debts: "Outstanding dues (qarza)",
     allMethods: "All methods",
+    whoPaid: "Who paid",
   },
   customer: {
     title: "Customers",

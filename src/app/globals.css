@@ -322,6 +322,21 @@ table.data th {
   }
 }
 
+.snackbar-out {
+  animation: snack-out 280ms ease-in forwards;
+}
+
+@keyframes snack-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
 .dark .snackbar {
   background: #0c1810;
   color: #e8f5ec;

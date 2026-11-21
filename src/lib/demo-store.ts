@@ -442,6 +442,7 @@ function dashboard(preset: DatePreset = "today") {
         sessionStatus: null as string | null,
         pausedAt: null as string | null,
         pausedMs: 0,
+        extrasTotal: 0,
       };
     }
     const pause = sessionPause(active);
@@ -462,6 +463,7 @@ function dashboard(preset: DatePreset = "today") {
       startTime: active.startTime,
       durationMs: calc.durationMs,
       hourlyRate: active.hourlyRate,
+      extrasTotal: extras,
       currentBill: calc.automaticAmount + extras,
       sessionId: active.id,
       sessionStatus: active.status,
@@ -659,6 +661,20 @@ function report(preset: DatePreset) {
     paymentByMethod: [...paymentByMethodMap.entries()]
       .map(([method, amount]) => ({ method, amount }))
       .sort((a, b) => b.amount - a.amount),
+    payments: paymentsInRange
+      .slice()
+      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+      .map((p) => ({
+        id: p.id,
+        amount: p.amount,
+        method: normalizePaymentMethod(p.method),
+        createdAt: p.createdAt,
+        customer: customerById(p.customerId),
+        table: p.sessionId
+          ? tableById(store.sessions.find((s) => s.id === p.sessionId)?.tableId ?? "")
+          : null,
+        user: userById(p.userId),
+      })),
     debts,
     sessions: sessions.map(decorateSession),
     expenses,

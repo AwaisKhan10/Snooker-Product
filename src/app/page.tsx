@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
 import { StartModal, StopModal } from "@/components/session-modals";
+import { SessionProductsModal } from "@/components/session-products-modal";
 import { Receipt } from "@/components/receipt";
 import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
@@ -27,6 +28,7 @@ type Dash = {
     durationMs: number;
     hourlyRate: number;
     currentBill: number;
+    extrasTotal?: number;
     sessionId: string | null;
     sessionStatus: string | null;
     pausedAt: string | null;
@@ -69,6 +71,7 @@ export default function DashboardPage() {
   const [now, setNow] = useState(new Date());
   const [startFor, setStartFor] = useState<{ id: string; name: string } | null>(null);
   const [stopFor, setStopFor] = useState<Dash["tables"][number] | null>(null);
+  const [productsFor, setProductsFor] = useState<Dash["tables"][number] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadingDash, setLoadingDash] = useState(true);
   const [receipt, setReceipt] = useState<null | {
@@ -105,13 +108,6 @@ export default function DashboardPage() {
     };
   }, [preset]);
 
-  const periodLabel =
-    preset === "today" ? t.reports.today
-      : preset === "yesterday" ? t.reports.yesterday
-        : preset === "week" ? t.reports.thisWeek
-          : preset === "month" ? t.reports.thisMonth
-            : t.reports.thisYear;
-
   const kpis = useMemo(() => {
     if (!data) return [];
     const k = data.kpis;
@@ -120,21 +116,21 @@ export default function DashboardPage() {
       [t.dashboard.available, k.available],
       [t.dashboard.playing, k.playing],
       [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
-      [`${periodLabel} · ${t.reports.totalSessions}`, k.todaySessions],
-      [`${periodLabel} · ${t.reports.totalCustomers}`, k.todayCustomers],
+      [t.reports.totalSessions, k.todaySessions],
+      [t.reports.totalCustomers, k.todayCustomers],
     ] as Array<[string, string | number]>;
     if (!isAdmin) return floor;
     return [
-      [`${periodLabel} · ${t.reports.totalRevenue}`, money(k.todayRevenue, data.currency)],
-      [`${periodLabel} · ${t.reports.totalCustomers}`, k.todayCustomers],
-      [`${periodLabel} · ${t.reports.totalSessions}`, k.todaySessions],
-      [`${periodLabel} · ${t.reports.profit}`, money(k.todayProfit, data.currency)],
+      [t.reports.totalRevenue, money(k.todayRevenue, data.currency)],
+      [t.reports.totalCustomers, k.todayCustomers],
+      [t.reports.totalSessions, k.todaySessions],
+      [t.reports.profit, money(k.todayProfit, data.currency)],
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
       [t.dashboard.playing, k.playing],
       [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
     ];
-  }, [data, t, periodLabel, isAdmin]);
+  }, [data, t, isAdmin]);
 
   function tableCalc(table: Dash["tables"][number]) {
     if (!data || !table.startTime || !table.sessionId) return null;
@@ -209,6 +205,9 @@ export default function DashboardPage() {
     }
     return (
       <div className="flex flex-wrap gap-2">
+        <LoadingButton className="btn-felt" onClick={() => setProductsFor(table)}>
+          {t.session.addProducts}
+        </LoadingButton>
         {paused ? (
           <LoadingButton className="btn-felt" loading={busy} onClick={() => resumeSession(table)}>
             {t.table.resume}
@@ -218,7 +217,9 @@ export default function DashboardPage() {
             {t.table.stop}
           </LoadingButton>
         )}
-        <LoadingButton className="btn-gold" onClick={() => setStopFor(table)}>{t.table.closeBill}</LoadingButton>
+        <LoadingButton className="btn-gold" onClick={() => setStopFor(table)}>
+          {t.table.closeBill}
+        </LoadingButton>
       </div>
     );
   }
@@ -272,10 +273,17 @@ export default function DashboardPage() {
                 {playing ? table.customer : "—"} · {data.currency}{table.hourlyRate}{t.table.perHour}
               </div>
               {playing && calc ? (
-                <div className="mt-3 flex items-end justify-between gap-3">
+                <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <div className="font-mono text-2xl">{formatDuration(calc.durationMs)}</div>
-                    <div className="text-[#d4af37] font-bold">{money(calc.automaticAmount, data.currency)}</div>
+                    <div className="text-[#d4af37] font-bold">
+                      {money(calc.automaticAmount + (table.extrasTotal || 0), data.currency)}
+                    </div>
+                    {(table.extrasTotal || 0) > 0 ? (
+                      <div className="text-xs" style={{ color: "var(--muted)" }}>
+                        {t.session.snookerCharges} {money(calc.automaticAmount, data.currency)} · {t.session.products} {money(table.extrasTotal || 0, data.currency)}
+                      </div>
+                    ) : null}
                     <div className="text-xs">{table.startTime && format(new Date(table.startTime), "hh:mm a")}</div>
                   </div>
                   <ActionButtons table={table} />
@@ -316,7 +324,7 @@ export default function DashboardPage() {
                   <td>{table.startTime ? format(new Date(table.startTime), "hh:mm a") : "—"}</td>
                   <td className="font-mono">{calc ? formatDuration(calc.durationMs) : "—"}</td>
                   <td>{money(table.hourlyRate, data.currency)}{t.table.perHour}</td>
-                  <td>{money(calc?.automaticAmount ?? 0, data.currency)}</td>
+                  <td>{money((calc?.automaticAmount ?? 0) + (table.extrasTotal || 0), data.currency)}</td>
                   <td><ActionButtons table={table} /></td>
                 </tr>
               );
@@ -424,6 +432,15 @@ export default function DashboardPage() {
           load();
           if (closed && typeof closed === "object") setReceipt(closed as typeof receipt);
         }}
+      />
+      <SessionProductsModal
+        open={!!productsFor?.sessionId}
+        sessionId={productsFor?.sessionId ?? ""}
+        tableName={productsFor?.name ?? ""}
+        customerName={productsFor?.customer}
+        currency={data?.currency ?? "Rs."}
+        onClose={() => setProductsFor(null)}
+        onDone={() => load(false)}
       />
       {receipt && (
         <div className="modal-backdrop" onClick={() => setReceipt(null)}>

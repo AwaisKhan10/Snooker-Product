@@ -19,7 +19,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <Snackbar snack={snack} onClose={() => setSnack(null)} />
+      <Snackbar snack={snack} durationMs={3000} onClose={() => setSnack(null)} />
     </ToastContext.Provider>
   );
 }

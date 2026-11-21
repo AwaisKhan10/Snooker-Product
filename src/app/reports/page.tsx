@@ -39,6 +39,15 @@ type Report = {
   tables: Array<{ name: string; sessions: number; hours: number; revenue: number }>;
   peak: Array<{ label: string; count: number; band: string }>;
   paymentByMethod: Array<{ method: string; amount: number }>;
+  payments: Array<{
+    id: string;
+    amount: number;
+    method: string;
+    createdAt: string;
+    customer?: { name: string } | null;
+    table?: { name: string } | null;
+    user?: { name: string } | null;
+  }>;
   debts: Array<{
     id: string;
     pendingAmount: number;
@@ -105,6 +114,12 @@ function ReportsInner() {
     return rows.filter((r) => r.method === methodFilter);
   }, [report, methodFilter]);
 
+  const filteredPayments = useMemo(() => {
+    const rows = report?.payments ?? [];
+    if (!methodFilter) return rows;
+    return rows.filter((r) => r.method === methodFilter);
+  }, [report, methodFilter]);
+
   const filteredTotal = useMemo(
     () => filteredMethods.reduce((s, r) => s + r.amount, 0),
     [filteredMethods],
@@ -121,6 +136,17 @@ function ReportsInner() {
         { name: "Daily", rows: report.daily },
         { name: "Tables", rows: report.tables },
         { name: "PaymentsByMethod", rows: report.paymentByMethod },
+        {
+          name: "WhoPaid",
+          rows: (report.payments ?? []).map((p) => ({
+            Date: format(new Date(p.createdAt), "dd MMM yyyy hh:mm a"),
+            Customer: p.customer?.name ?? "Walk-in",
+            Table: p.table?.name ?? "",
+            Method: p.method,
+            Amount: p.amount,
+            Staff: p.user?.name ?? "",
+          })),
+        },
         {
           name: "Debts",
           rows: report.debts.map((d) => ({
@@ -201,8 +227,41 @@ function ReportsInner() {
             <div style={{ color: "var(--muted)" }}>—</div>
           )}
         </div>
-        <div className="text-sm font-semibold">
+        <div className="text-sm font-semibold mb-4">
           {methodFilter ? methodLabel(t, methodFilter) : t.payment.allMethods}: {money(filteredTotal)}
+        </div>
+
+        <h3 className="font-semibold mb-3">{t.payment.whoPaid}</h3>
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>{t.table.customer}</th>
+                <th>{t.table.table}</th>
+                <th>{t.payment.method}</th>
+                <th>{t.expense.amount}</th>
+                <th>Staff</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredPayments.map((p) => (
+                <tr key={p.id}>
+                  <td>{format(new Date(p.createdAt), "dd MMM hh:mm a")}</td>
+                  <td>{p.customer?.name ?? "Walk-in"}</td>
+                  <td>{p.table?.name ?? "—"}</td>
+                  <td>{methodLabel(t, p.method)}</td>
+                  <td>{money(p.amount)}</td>
+                  <td>{p.user?.name ?? "—"}</td>
+                </tr>
+              ))}
+              {filteredPayments.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ color: "var(--muted)" }}>{t.common.noData}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

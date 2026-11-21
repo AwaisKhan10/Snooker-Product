@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { StopModal } from "@/components/session-modals";
+import { SessionProductsModal } from "@/components/session-products-modal";
+import { LoadingButton } from "@/components/loading-button";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
@@ -30,6 +32,7 @@ export default function ActiveSessionsPage() {
   const [currency, setCurrency] = useState("Rs.");
   const [now, setNow] = useState(new Date());
   const [stop, setStop] = useState<Session | null>(null);
+  const [productsFor, setProductsFor] = useState<Session | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   async function load() {
@@ -80,7 +83,7 @@ export default function ActiveSessionsPage() {
 
   return (
     <AppShell>
-      <h1 className="font-[family-name:var(--font-display)] text-3xl mb-5">{t.nav.activeSessions}</h1>
+      <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl mb-5">{t.nav.activeSessions}</h1>
       <div className="table-wrap">
         <table className="data">
           <thead>
@@ -116,16 +119,19 @@ export default function ActiveSessionsPage() {
                   <td>{money(calc.automaticAmount + extras, currency)}</td>
                   <td>
                     <div className="flex flex-wrap gap-2">
+                      <LoadingButton className="btn-felt" onClick={() => setProductsFor(s)}>
+                        {t.session.addProducts}
+                      </LoadingButton>
                       {paused ? (
-                        <button className="btn btn-felt" disabled={busyId === s.id} onClick={() => resume(s)}>
+                        <LoadingButton className="btn-felt" loading={busyId === s.id} onClick={() => resume(s)}>
                           {t.table.resume}
-                        </button>
+                        </LoadingButton>
                       ) : (
-                        <button className="btn btn-danger" disabled={busyId === s.id} onClick={() => pause(s)}>
+                        <LoadingButton className="btn-danger" loading={busyId === s.id} onClick={() => pause(s)}>
                           {t.table.stop}
-                        </button>
+                        </LoadingButton>
                       )}
-                      <button className="btn btn-gold" onClick={() => setStop(s)}>{t.table.closeBill}</button>
+                      <LoadingButton className="btn-gold" onClick={() => setStop(s)}>{t.table.closeBill}</LoadingButton>
                     </div>
                   </td>
                 </tr>
@@ -140,6 +146,15 @@ export default function ActiveSessionsPage() {
         method={method}
         currency={currency}
         onClose={() => setStop(null)}
+        onDone={load}
+      />
+      <SessionProductsModal
+        open={!!productsFor}
+        sessionId={productsFor?.id ?? ""}
+        tableName={productsFor?.table.name ?? ""}
+        customerName={productsFor?.customer?.name}
+        currency={currency}
+        onClose={() => setProductsFor(null)}
         onDone={load}
       />
     </AppShell>

@@ -104,6 +104,7 @@ export const ur: Dictionary = {
     qty: "تعداد",
     addItem: "شامل کریں",
     itemAdded: "{name} شامل ہو گیا",
+    addProducts: "پروڈکٹ شامل کریں",
     startAt: "شروع کا وقت",
     startAtHint: "اگر کھلاڑی پہلے سے کھیل رہے ہوں تو وقت یہاں لکھیں",
     addPast: "پرانا سیشن شامل کریں",
@@ -128,6 +129,7 @@ export const ur: Dictionary = {
     byMethod: "طریقے کے مطابق وصولی",
     debts: "بقایا قرضہ",
     allMethods: "تمام طریقے",
+    whoPaid: "کس نے ادائیگی کی",
   },
   customer: {
     title: "کسٹمرز",

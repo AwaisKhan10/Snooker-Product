@@ -57,11 +57,12 @@ export default function QarzaPage() {
   useEffect(() => { load(); }, []);
 
   const filtered = useMemo(() => {
+    const onlyQarza = pending.filter((p) => Number(p.pendingAmount) > 0);
     const term = q.trim().toLowerCase();
-    if (!term) return pending;
-    return pending.filter((p) => {
+    if (!term) return onlyQarza;
+    return onlyQarza.filter((p) => {
       const name = p.customer?.name?.toLowerCase() ?? "";
-      const table = p.table.name.toLowerCase();
+      const table = p.table?.name?.toLowerCase() ?? "";
       return name.includes(term) || table.includes(term);
     });
   }, [pending, q]);
