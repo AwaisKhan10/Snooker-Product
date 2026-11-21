@@ -889,16 +889,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ product });
   }
-  const productMatch = path.match(/^\/api\/products\/([^/]+)$/);
-  if (productMatch && method === "DELETE") {
-    if (user.role !== "ADMIN") return fail("Admin only");
-    const id = productMatch[1];
-    if (id === "sell") return fail("Invalid product");
-    store.products = store.products.filter((p) => p.id !== id);
-    log(`${user.name} deleted a product`);
-    persist();
-    return ok({ ok: true });
-  }
+  // Handle /api/products/sell before /api/products/:id so "sell" is not treated as a product id
   if (path === "/api/products/sell" && method === "POST") {
     const qty = Math.max(1, Number(body.quantity || 1));
     const manualName = String(body.manualName || "").trim();
@@ -950,6 +941,16 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (product) product.stock += sale.quantity;
     store.sales = store.sales.filter((s) => s.id !== saleId);
     log(`${user.name} removed sale ${sale.product?.name ?? "item"}`);
+    persist();
+    return ok({ ok: true });
+  }
+  const productMatch = path.match(/^\/api\/products\/([^/]+)$/);
+  if (productMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const id = productMatch[1];
+    if (id === "sell") return fail("Invalid product");
+    store.products = store.products.filter((p) => p.id !== id);
+    log(`${user.name} deleted a product`);
     persist();
     return ok({ ok: true });
   }
