@@ -75,7 +75,15 @@ type Payment = {
   createdAt: string;
 };
 type Expense = { id: string; category: string; amount: number; note: string | null; date: string; userId: string };
-type Staff = { id: string; name: string; email: string; role: string; active: boolean; createdAt: string };
+type Staff = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  active: boolean;
+  createdAt: string;
+  password?: string;
+};
 type Log = { id: string; userId: string | null; details: string; createdAt: string };
 type Settings = {
   clubName: string;
@@ -284,8 +292,8 @@ function seed(): Store {
       receiptFooter: "Thank you for playing at Cue Masters. Come again!",
     },
     users: [
-      { id: "usr-admin", name: "Club Owner", email: "admin@snooker.club", role: "ADMIN", active: true, createdAt: iso(shift(40, 9)) },
-      { id: "usr-staff", name: "Ahmed Cashier", email: "staff@snooker.club", role: "STAFF", active: true, createdAt: iso(shift(30, 9)) },
+      { id: "usr-admin", name: "Club Owner", email: "admin@snooker.club", role: "ADMIN", active: true, password: "admin123", createdAt: iso(shift(40, 9)) },
+      { id: "usr-staff", name: "Ahmed Cashier", email: "staff@snooker.club", role: "STAFF", active: true, password: "staff123", createdAt: iso(shift(30, 9)) },
     ],
     customers,
     tables,
@@ -671,9 +679,13 @@ function customerStats(customerId: string) {
 
 export function demoLogin(email: string, password: string): DemoUser {
   const e = email.toLowerCase().trim();
-  if (e === "admin@snooker.club" && password === "admin123") return USERS[0];
-  if (e === "staff@snooker.club" && password === "staff123") return USERS[1];
-  throw new Error("Invalid email or password");
+  const store = load();
+  const u = store.users.find((x) => x.email.toLowerCase() === e);
+  if (!u) throw new Error("Invalid email or password");
+  if (!u.active) throw new Error("This account is blocked. Contact the owner.");
+  const expected = u.password || (u.role === "ADMIN" ? "admin123" : "staff123");
+  if (password !== expected) throw new Error("Invalid email or password");
+  return { id: u.id, name: u.name, email: u.email, role: u.role === "ADMIN" ? "ADMIN" : "STAFF" };
 }
 
 export function persistDemoSession(user: DemoUser) {
@@ -783,6 +795,22 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ customer });
   }
+  const customerMatch = path.match(/^\/api\/customers\/([^/]+)$/);
+  if (customerMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const id = customerMatch[1];
+    const hasSessions = store.sessions.some((s) => s.customerId === id);
+    if (hasSessions) {
+      // Soft-remove from list by deleting; keep history orphan-safe via null customer
+      store.sessions.forEach((s) => {
+        if (s.customerId === id) s.customerId = null;
+      });
+    }
+    store.customers = store.customers.filter((c) => c.id !== id);
+    log(`${user.name} deleted a customer`);
+    persist();
+    return ok({ ok: true });
+  }
   if (path === "/api/products" && method === "GET") return ok({ products: store.products });
   if (path === "/api/products" && method === "POST") {
     const product: Product = {
@@ -795,6 +823,16 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     store.products.push(product);
     persist();
     return ok({ product });
+  }
+  const productMatch = path.match(/^\/api\/products\/([^/]+)$/);
+  if (productMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const id = productMatch[1];
+    if (id === "sell") return fail("Invalid product");
+    store.products = store.products.filter((p) => p.id !== id);
+    log(`${user.name} deleted a product`);
+    persist();
+    return ok({ ok: true });
   }
   if (path === "/api/products/sell" && method === "POST") {
     const qty = Math.max(1, Number(body.quantity || 1));
@@ -918,10 +956,13 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     }
     if (body.action === "pause") {
       const session = store.sessions.find((s) => s.id === body.sessionId);
-      if (!session || session.status !== "ACTIVE") return fail("Active session not found");
+      if (!session || !isOpenSession(session)) return fail("Open session not found");
+      if (session.status === "PAUSED") {
+        return ok({ session: decorateSession(session) });
+      }
       session.status = "PAUSED";
       session.pausedAt = iso(new Date());
-      log(`${user.name} paused ${tableById(session.tableId)?.name ?? "table"}`);
+      log(`${user.name} stopped timer on ${tableById(session.tableId)?.name ?? "table"}`);
       persist();
       return ok({ session: decorateSession(session) });
     }
@@ -1112,19 +1153,67 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ expense });
   }
-  if (path === "/api/staff" && method === "GET") return ok({ users: store.users });
+  const expenseMatch = path.match(/^\/api\/expenses\/([^/]+)$/);
+  if (expenseMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    store.expenses = store.expenses.filter((e) => e.id !== expenseMatch[1]);
+    log(`${user.name} deleted an expense`);
+    persist();
+    return ok({ ok: true });
+  }
+  if (path === "/api/staff" && method === "GET") {
+    return ok({
+      users: store.users.map(({ password: _p, ...rest }) => rest),
+    });
+  }
   if (path === "/api/staff" && method === "POST") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const email = String(body.email || "").toLowerCase().trim();
+    if (store.users.some((u) => u.email === email)) return fail("Email already exists");
     const created: Staff = {
       id: nid("usr"),
       name: String(body.name || "Staff"),
-      email: String(body.email || "").toLowerCase().trim(),
+      email,
       role: body.role === "ADMIN" ? "ADMIN" : "STAFF",
       active: true,
+      password: String(body.password || "staff123"),
       createdAt: iso(new Date()),
     };
     store.users.push(created);
+    log(`${user.name} added staff ${created.name}`);
     persist();
-    return ok({ user: created });
+    const { password: _p, ...safe } = created;
+    return ok({ user: safe });
+  }
+  const staffMatch = path.match(/^\/api\/staff\/([^/]+)$/);
+  if (staffMatch && method === "PATCH") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const staff = store.users.find((u) => u.id === staffMatch[1]);
+    if (!staff) return fail("Staff not found");
+    if (staff.id === user.id && body.active === false) return fail("You cannot block your own account");
+    if (body.active != null) staff.active = Boolean(body.active);
+    if (body.role === "ADMIN" || body.role === "STAFF") staff.role = String(body.role);
+    if (body.name) staff.name = String(body.name);
+    if (body.password) staff.password = String(body.password);
+    const action =
+      body.active === false ? "blocked" : body.active === true ? "unblocked" : "updated";
+    log(`${user.name} ${action} ${staff.name}`);
+    persist();
+    const { password: _p, ...safe } = staff;
+    return ok({ user: safe });
+  }
+  if (staffMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const id = staffMatch[1];
+    if (id === user.id) return fail("You cannot delete your own account");
+    const target = store.users.find((u) => u.id === id);
+    if (!target) return fail("Staff not found");
+    const adminCount = store.users.filter((u) => u.role === "ADMIN" && u.active).length;
+    if (target.role === "ADMIN" && adminCount <= 1) return fail("Cannot delete the last owner");
+    store.users = store.users.filter((u) => u.id !== id);
+    log(`${user.name} deleted staff ${target.name}`);
+    persist();
+    return ok({ ok: true });
   }
   if (path === "/api/activity" && method === "GET") {
     return ok({

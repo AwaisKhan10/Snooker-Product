@@ -10,6 +10,7 @@ import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
+import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import type { DatePreset } from "@/lib/dates";
@@ -62,6 +63,7 @@ type Dash = {
 export default function DashboardPage() {
   const { t } = useI18n();
   const toast = useToast();
+  const { isAdmin } = useMe();
   const [preset, setPreset] = useState<DatePreset>("today");
   const [data, setData] = useState<Dash | null>(null);
   const [now, setNow] = useState(new Date());
@@ -113,6 +115,15 @@ export default function DashboardPage() {
   const kpis = useMemo(() => {
     if (!data) return [];
     const k = data.kpis;
+    const floor = [
+      [t.dashboard.totalTables, k.totalTables],
+      [t.dashboard.available, k.available],
+      [t.dashboard.playing, k.playing],
+      [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
+      [`${periodLabel} · ${t.reports.totalSessions}`, k.todaySessions],
+      [`${periodLabel} · ${t.reports.totalCustomers}`, k.todayCustomers],
+    ] as Array<[string, string | number]>;
+    if (!isAdmin) return floor;
     return [
       [`${periodLabel} · ${t.reports.totalRevenue}`, money(k.todayRevenue, data.currency)],
       [`${periodLabel} · ${t.reports.totalCustomers}`, k.todayCustomers],
@@ -123,18 +134,25 @@ export default function DashboardPage() {
       [t.dashboard.playing, k.playing],
       [t.dashboard.unpaid, `${k.unpaidCount} · ${money(k.unpaidAmount ?? 0, data.currency)}`],
     ];
-  }, [data, t, periodLabel]);
+  }, [data, t, periodLabel, isAdmin]);
 
   function tableCalc(table: Dash["tables"][number]) {
     if (!data || !table.startTime || !table.sessionId) return null;
     const paused = table.sessionStatus === "PAUSED";
+    // Stop freezes the clock at pausedAt (same as pause)
+    const freezeAt = paused
+      ? new Date(
+          table.pausedAt
+            ?? new Date(new Date(table.startTime).getTime() + (table.durationMs || 0)).toISOString(),
+        )
+      : null;
     return calculateBill(
       new Date(table.startTime),
       now,
       table.hourlyRate,
       data.billingMethod,
       table.pausedMs || 0,
-      paused && table.pausedAt ? new Date(table.pausedAt) : null,
+      freezeAt,
     );
   }
 
@@ -196,27 +214,29 @@ export default function DashboardPage() {
             {t.table.resume}
           </LoadingButton>
         ) : (
-          <LoadingButton className="btn-ghost" loading={busy} onClick={() => pauseSession(table)}>
+          <LoadingButton className="btn-danger" loading={busy} onClick={() => pauseSession(table)}>
             {t.table.stop}
           </LoadingButton>
         )}
-        <LoadingButton className="btn-danger" onClick={() => setStopFor(table)}>{t.table.closeBill}</LoadingButton>
+        <LoadingButton className="btn-gold" onClick={() => setStopFor(table)}>{t.table.closeBill}</LoadingButton>
       </div>
     );
   }
 
   return (
     <AppShell>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div className="page-head">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.dashboard.title}</h1>
-        <div className="flex items-center gap-2">
-          <span className="text-sm" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
-          <PeriodSelect
-            value={preset}
-            onChange={setPreset}
-            options={["today", "week", "month", "year"]}
-          />
-        </div>
+        {isAdmin ? (
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <span className="text-sm shrink-0" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
+            <PeriodSelect
+              value={preset}
+              onChange={setPreset}
+              options={["today", "week", "month", "year"]}
+            />
+          </div>
+        ) : null}
       </div>
       {loadingDash && !data ? (
         <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>{t.common.loading}</p>
@@ -305,16 +325,18 @@ export default function DashboardPage() {
         </table>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4 mb-6">
-        <div className="kpi">
-          <h3 className="mb-3 font-semibold">{t.dashboard.revenueGraph}</h3>
-          <MoneyChart data={data?.charts.revenue ?? []} />
+      {isAdmin ? (
+        <div className="grid lg:grid-cols-2 gap-4 mb-6">
+          <div className="kpi">
+            <h3 className="mb-3 font-semibold">{t.dashboard.revenueGraph}</h3>
+            <MoneyChart data={data?.charts.revenue ?? []} />
+          </div>
+          <div className="kpi">
+            <h3 className="mb-3 font-semibold">{t.dashboard.customerGraph}</h3>
+            <MoneyChart data={data?.charts.customers ?? []} color="#148a4a" />
+          </div>
         </div>
-        <div className="kpi">
-          <h3 className="mb-3 font-semibold">{t.dashboard.customerGraph}</h3>
-          <MoneyChart data={data?.charts.customers ?? []} color="#148a4a" />
-        </div>
-      </div>
+      ) : null}
 
       <div className="kpi mb-6">
         <h3 className="mb-3 font-semibold">{t.payment.debts}</h3>

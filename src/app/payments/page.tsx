@@ -10,6 +10,7 @@ import { money } from "@/lib/format";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { useMe } from "@/hooks/use-me";
 
 type Payment = {
   id: string;
@@ -45,6 +46,7 @@ function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
 export default function PaymentsPage() {
   const { t } = useI18n();
   const toast = useToast();
+  const { isAdmin, me } = useMe();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [amount, setAmount] = useState<Record<string, number>>({});
@@ -59,22 +61,29 @@ export default function PaymentsPage() {
   }
   useEffect(() => { load(); }, []);
 
+  const visiblePayments = useMemo(() => {
+    if (isAdmin) return payments;
+    return payments.filter((p) => p.user.name === me?.name);
+  }, [payments, isAdmin, me?.name]);
+
   const filteredPayments = useMemo(
-    () => (filterMethod ? payments.filter((p) => p.method === filterMethod) : payments),
-    [payments, filterMethod],
+    () => (filterMethod ? visiblePayments.filter((p) => p.method === filterMethod) : visiblePayments),
+    [visiblePayments, filterMethod],
   );
 
   const byMethod = useMemo(() => {
     const map = new Map<string, number>();
-    for (const p of payments) {
+    for (const p of visiblePayments) {
       map.set(p.method, (map.get(p.method) ?? 0) + p.amount);
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [payments]);
+  }, [visiblePayments]);
 
   return (
     <AppShell>
-      <h1 className="font-[family-name:var(--font-display)] text-3xl mb-5">{t.nav.payments}</h1>
+      <div className="page-head">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.nav.payments}</h1>
+      </div>
 
       <h2 className="font-semibold mb-3">{t.payment.debts}</h2>
       <div className="table-wrap mb-6">

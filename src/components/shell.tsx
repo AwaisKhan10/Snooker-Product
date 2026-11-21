@@ -11,6 +11,7 @@ import {
   Timer,
   History,
   Wallet,
+  HandCoins,
   Receipt,
   BarChart3,
   ShoppingBag,
@@ -29,19 +30,21 @@ import { clearDemoSession } from "@/lib/demo-store";
 import { SelectField } from "@/components/select-field";
 import { ToastProvider } from "@/components/toast";
 
+/** Staff (manager/cashier): floor ops + payments. Owner/Admin: full access. */
 const links = [
   { href: "/", key: "dashboard", icon: LayoutDashboard, admin: false },
   { href: "/tables", key: "tables", icon: Table2, admin: false },
-  { href: "/customers", key: "customers", icon: Users, admin: false },
   { href: "/sessions", key: "activeSessions", icon: Timer, admin: false },
-  { href: "/history", key: "sessionHistory", icon: History, admin: false },
   { href: "/payments", key: "payments", icon: Wallet, admin: false },
+  { href: "/qarza", key: "qarza", icon: HandCoins, admin: false },
+  { href: "/customers", key: "customers", icon: Users, admin: false },
+  { href: "/products", key: "products", icon: ShoppingBag, admin: false },
+  { href: "/history", key: "sessionHistory", icon: History, admin: true },
   { href: "/expenses", key: "expenses", icon: Receipt, admin: true },
   { href: "/reports", key: "reports", icon: BarChart3, admin: true },
   { href: "/reports?preset=today", key: "daily", icon: BarChart3, admin: true, indent: true },
   { href: "/reports?preset=week", key: "weekly", icon: BarChart3, admin: true, indent: true },
   { href: "/reports?preset=month", key: "monthly", icon: BarChart3, admin: true, indent: true },
-  { href: "/products", key: "products", icon: ShoppingBag, admin: false },
   { href: "/staff", key: "staff", icon: Shield, admin: true },
   { href: "/activity", key: "activity", icon: ScrollText, admin: true },
   { href: "/settings", key: "settings", icon: Settings, admin: true },

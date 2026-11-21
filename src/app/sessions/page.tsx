@@ -121,11 +121,11 @@ export default function ActiveSessionsPage() {
                           {t.table.resume}
                         </button>
                       ) : (
-                        <button className="btn btn-ghost" disabled={busyId === s.id} onClick={() => pause(s)}>
+                        <button className="btn btn-danger" disabled={busyId === s.id} onClick={() => pause(s)}>
                           {t.table.stop}
                         </button>
                       )}
-                      <button className="btn btn-danger" onClick={() => setStop(s)}>{t.table.closeBill}</button>
+                      <button className="btn btn-gold" onClick={() => setStop(s)}>{t.table.closeBill}</button>
                     </div>
                   </td>
                 </tr>

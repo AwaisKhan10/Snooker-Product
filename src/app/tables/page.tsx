@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/shell";
+import { FormDialog } from "@/components/form-dialog";
 import { StartModal } from "@/components/session-modals";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
@@ -20,13 +21,16 @@ type Table = {
   notes?: string | null;
 };
 
+const emptyForm = { name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" };
+
 export default function TablesPage() {
   const { t } = useI18n();
   const toast = useToast();
   const { isAdmin } = useMe();
   const [tables, setTables] = useState<Table[]>([]);
-  const [form, setForm] = useState({ name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" });
+  const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<string | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [startFor, setStartFor] = useState<Table | null>(null);
   const [currency, setCurrency] = useState("Rs.");
   const [error, setError] = useState("");
@@ -41,19 +45,35 @@ export default function TablesPage() {
   }
   useEffect(() => { load(); }, []);
 
+  function openAdd() {
+    setEditing(null);
+    setForm(emptyForm);
+    setError("");
+    setDialogOpen(true);
+  }
+
+  function openEdit(tb: Table) {
+    setEditing(tb.id);
+    setForm({ name: tb.name, type: tb.type, hourlyRate: tb.hourlyRate, notes: tb.notes ?? "", status: tb.status });
+    setError("");
+    setDialogOpen(true);
+  }
+
   async function save() {
+    if (!form.name.trim()) return;
     setSaving(true);
     try {
       if (editing) {
         await api(`/api/tables/${editing}`, { method: "PATCH", body: JSON.stringify(form) });
-        toast(t.common.updated);
+        toast(t.common.saved);
       } else {
         await api("/api/tables", { method: "POST", body: JSON.stringify(form) });
-        toast(t.common.added);
+        toast(t.common.saved);
       }
       setEditing(null);
-      setForm({ name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" });
+      setForm(emptyForm);
       setError("");
+      setDialogOpen(false);
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : t.common.failed);
@@ -81,22 +101,14 @@ export default function TablesPage() {
 
   return (
     <AppShell>
-      <div className="flex items-center justify-between mb-5">
-        <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.tables}</h1>
+      <div className="page-head">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.nav.tables}</h1>
+        {isAdmin ? (
+          <LoadingButton className="btn-gold" onClick={openAdd}>{t.table.add}</LoadingButton>
+        ) : null}
       </div>
-      {error && <p className="mb-4 text-sm text-[#c8102e]">{error}</p>}
-      {isAdmin && (
-        <div className="kpi mb-5 grid md:grid-cols-5 gap-3">
-          <input className="input" placeholder={t.table.name} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <input className="input" placeholder={t.table.type} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
-          <input className="input" type="number" placeholder={t.table.hourlyRate} value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })} />
-          <SelectField value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-            <option value="AVAILABLE">{t.table.available}</option>
-            <option value="MAINTENANCE">{t.table.maintenance}</option>
-          </SelectField>
-          <LoadingButton className="btn-gold" loading={saving} onClick={save}>{editing ? t.common.save : t.table.add}</LoadingButton>
-        </div>
-      )}
+      {error && !dialogOpen ? <p className="mb-4 text-sm text-[#c8102e]">{error}</p> : null}
+
       <div className="table-wrap">
         <table className="data">
           <thead>
@@ -105,7 +117,7 @@ export default function TablesPage() {
               <th>{t.table.type}</th>
               <th>{t.table.hourlyRate}</th>
               <th>{t.table.status}</th>
-              <th>{t.table.notes}</th>
+              <th className="hidden sm:table-cell">{t.table.notes}</th>
               <th>{t.common.actions}</th>
             </tr>
           </thead>
@@ -116,23 +128,58 @@ export default function TablesPage() {
                 <td>{tb.type}</td>
                 <td>{money(tb.hourlyRate, currency)}{t.table.perHour}</td>
                 <td>{tb.status}</td>
-                <td>{tb.notes ?? "—"}</td>
-                <td className="flex gap-2">
-                  {tb.status === "AVAILABLE" && (
-                    <LoadingButton className="btn-gold" onClick={() => setStartFor(tb)}>{t.table.start}</LoadingButton>
-                  )}
-                  {isAdmin && (
-                    <>
-                      <LoadingButton className="btn-ghost" onClick={() => { setEditing(tb.id); setForm({ name: tb.name, type: tb.type, hourlyRate: tb.hourlyRate, notes: tb.notes ?? "", status: tb.status }); }}>{t.common.edit}</LoadingButton>
-                      <LoadingButton className="btn-danger" loading={deletingId === tb.id} onClick={() => removeTable(tb.id)}>{t.common.delete}</LoadingButton>
-                    </>
-                  )}
+                <td className="hidden sm:table-cell">{tb.notes ?? "—"}</td>
+                <td>
+                  <div className="flex flex-wrap gap-2">
+                    {tb.status === "AVAILABLE" && (
+                      <LoadingButton className="btn-gold" onClick={() => setStartFor(tb)}>{t.table.start}</LoadingButton>
+                    )}
+                    {isAdmin && (
+                      <>
+                        <LoadingButton className="btn-ghost" onClick={() => openEdit(tb)}>{t.common.edit}</LoadingButton>
+                        <LoadingButton className="btn-danger" loading={deletingId === tb.id} onClick={() => removeTable(tb.id)}>{t.common.delete}</LoadingButton>
+                      </>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <FormDialog
+        open={dialogOpen}
+        title={editing ? t.table.edit : t.table.add}
+        onClose={() => setDialogOpen(false)}
+        footer={
+          <>
+            <LoadingButton className="btn-ghost" onClick={() => setDialogOpen(false)}>{t.session.cancel}</LoadingButton>
+            <LoadingButton className="btn-gold" loading={saving} onClick={save}>{t.common.save}</LoadingButton>
+          </>
+        }
+      >
+        <label className="grid gap-1 text-sm">{t.table.name}
+          <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.table.type}
+          <input className="input" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.table.hourlyRate}
+          <input className="input" type="number" value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.table.status}
+          <SelectField value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            <option value="AVAILABLE">{t.table.available}</option>
+            <option value="MAINTENANCE">{t.table.maintenance}</option>
+          </SelectField>
+        </label>
+        <label className="grid gap-1 text-sm">{t.table.notes}
+          <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </label>
+        {error ? <p className="text-sm text-[#c8102e]">{error}</p> : null}
+      </FormDialog>
+
       <StartModal
         open={!!startFor}
         tableId={startFor?.id ?? ""}

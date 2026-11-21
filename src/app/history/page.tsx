@@ -15,6 +15,7 @@ import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
 import type { DatePreset } from "@/lib/dates";
 import { useToast } from "@/components/toast";
+import { useMe } from "@/hooks/use-me";
 
 type Session = {
   id: string;
@@ -31,6 +32,7 @@ type Session = {
 export default function HistoryPage() {
   const { t } = useI18n();
   const toast = useToast();
+  const { isAdmin, loading: meLoading } = useMe();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currency, setCurrency] = useState("Rs.");
   const [preset, setPreset] = useState<DatePreset>("today");
@@ -69,7 +71,9 @@ export default function HistoryPage() {
       setLoading(false);
     }
   }
-  useEffect(() => { load(); }, [preset, payment, q]);
+  useEffect(() => { if (isAdmin) load(); }, [preset, payment, q, isAdmin]);
+
+  if (!meLoading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
 
   async function excel() {
     setExporting(true);

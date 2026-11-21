@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
+import { FormDialog } from "@/components/form-dialog";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
-import { format } from "date-fns";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { useMe } from "@/hooks/use-me";
 
 type Row = {
   id: string;
@@ -21,10 +23,13 @@ type Row = {
 export default function CustomersPage() {
   const { t } = useI18n();
   const toast = useToast();
+  const { isAdmin } = useMe();
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [form, setForm] = useState({ name: "", phone: "", notes: "" });
+  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function load() {
     const d = await api<{ customers: Row[] }>(`/api/customers?q=${encodeURIComponent(q)}`);
@@ -32,28 +37,36 @@ export default function CustomersPage() {
   }
   useEffect(() => { load(); }, [q]);
 
+  async function save() {
+    if (!form.name.trim()) return;
+    setSaving(true);
+    try {
+      await api("/api/customers", { method: "POST", body: JSON.stringify(form) });
+      setForm({ name: "", phone: "", notes: "" });
+      toast(t.common.saved);
+      setOpen(false);
+      load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <AppShell>
-      <h1 className="font-[family-name:var(--font-display)] text-3xl mb-5">{t.customer.title}</h1>
-      <div className="kpi grid md:grid-cols-4 gap-3 mb-5">
-        <input className="input md:col-span-4" placeholder={t.customer.search} value={q} onChange={(e) => setQ(e.target.value)} />
-        <input className="input" placeholder={t.customer.name} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <input className="input" placeholder={t.customer.phone} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-        <input className="input" placeholder={t.customer.notes} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-        <LoadingButton className="btn-gold" loading={saving} onClick={async () => {
-          setSaving(true);
-          try {
-            await api("/api/customers", { method: "POST", body: JSON.stringify(form) });
-            setForm({ name: "", phone: "", notes: "" });
-            toast(t.common.added);
-            load();
-          } catch (e) {
-            toast(e instanceof Error ? e.message : t.common.failed);
-          } finally {
-            setSaving(false);
-          }
-        }}>{t.customer.add}</LoadingButton>
+      <div className="page-head">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.customer.title}</h1>
+        <LoadingButton className="btn-gold" onClick={() => setOpen(true)}>{t.customer.add}</LoadingButton>
       </div>
+
+      <input
+        className="input mb-4 max-w-md"
+        placeholder={t.customer.search}
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+
       <div className="table-wrap">
         <table className="data">
           <thead>
@@ -65,6 +78,7 @@ export default function CustomersPage() {
               <th>{t.customer.spent}</th>
               <th>{t.customer.pending}</th>
               <th>{t.customer.lastVisit}</th>
+              {isAdmin ? <th>{t.common.actions}</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -77,11 +91,56 @@ export default function CustomersPage() {
                 <td>{money(c.stats.totalSpent)}</td>
                 <td>{money(c.stats.pending)}</td>
                 <td>{c.stats.lastVisit ? format(new Date(c.stats.lastVisit), "dd MMM") : "—"}</td>
+                {isAdmin ? (
+                  <td>
+                    <LoadingButton
+                      className="btn-danger"
+                      loading={deletingId === c.id}
+                      onClick={async () => {
+                        if (!confirm(t.common.confirmDelete)) return;
+                        setDeletingId(c.id);
+                        try {
+                          await api(`/api/customers/${c.id}`, { method: "DELETE" });
+                          toast(t.common.deleted);
+                          load();
+                        } catch (e) {
+                          toast(e instanceof Error ? e.message : t.common.failed);
+                        } finally {
+                          setDeletingId(null);
+                        }
+                      }}
+                    >
+                      {t.common.delete}
+                    </LoadingButton>
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <FormDialog
+        open={open}
+        title={t.customer.add}
+        onClose={() => setOpen(false)}
+        footer={
+          <>
+            <LoadingButton className="btn-ghost" onClick={() => setOpen(false)}>{t.session.cancel}</LoadingButton>
+            <LoadingButton className="btn-gold" loading={saving} onClick={save}>{t.common.save}</LoadingButton>
+          </>
+        }
+      >
+        <label className="grid gap-1 text-sm">{t.customer.name}
+          <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.customer.phone}
+          <input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.customer.notes}
+          <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </label>
+      </FormDialog>
     </AppShell>
   );
 }
