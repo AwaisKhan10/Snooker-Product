@@ -24,6 +24,8 @@ type Report = {
     sessions: number;
     hours: number;
     revenue: number;
+    snookerRevenue?: number;
+    productRevenue?: number;
     discounts: number;
     pending: number;
     net: number;
@@ -228,6 +230,8 @@ function ReportsInner() {
           [t.reports.totalSessions, tot?.sessions],
           [t.reports.totalHours, tot ? `${tot.hours.toFixed(1)}h` : "—"],
           [t.reports.totalRevenue, money(tot?.revenue ?? 0)],
+          [t.reports.snookerRevenue, money(tot?.snookerRevenue ?? 0)],
+          [t.reports.productRevenue, money(tot?.productRevenue ?? 0)],
           [t.reports.discounts, money(tot?.discounts ?? 0)],
           [t.reports.pending, money(tot?.pending ?? 0)],
           [t.reports.net, money(tot?.net ?? 0)],

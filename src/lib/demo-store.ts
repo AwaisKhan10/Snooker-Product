@@ -24,13 +24,21 @@ type Table = {
   notes: string | null;
   sortOrder: number;
 };
-type Product = { id: string; name: string; price: number; category: string; stock: number };
+type Product = {
+  id: string;
+  name: string;
+  price: number;
+  costPrice: number;
+  category: string;
+  stock: number;
+};
 type Sale = {
   id: string;
   productId: string;
   sessionId: string | null;
   quantity: number;
   unitPrice: number;
+  unitCost: number;
   total: number;
   product: { name: string };
 };
@@ -173,12 +181,49 @@ function normalizeStore(store: Store): Store {
     if (typeof s.pausedMs !== "number") s.pausedMs = 0;
     if (s.pausedAt === undefined) s.pausedAt = null;
   }
+  for (const p of store.products) {
+    if (typeof p.costPrice !== "number" || Number.isNaN(p.costPrice)) p.costPrice = 0;
+  }
+  for (const sale of store.sales) {
+    if (typeof sale.unitCost !== "number" || Number.isNaN(sale.unitCost)) {
+      const product = store.products.find((p) => p.id === sale.productId);
+      sale.unitCost = product?.costPrice ?? 0;
+    }
+  }
   for (const table of store.tables) {
     const open = store.sessions.some((s) => s.tableId === table.id && (s.status === "ACTIVE" || s.status === "PAUSED"));
     if (!open && table.status === "PLAYING") table.status = "AVAILABLE";
     if (open && table.status !== "PLAYING") table.status = "PLAYING";
   }
   return store;
+}
+
+function productSummary(store: Store) {
+  const stockUnits = store.products.reduce((s, p) => s + Math.max(0, p.stock), 0);
+  const stockCostValue = store.products.reduce((s, p) => s + Math.max(0, p.stock) * (p.costPrice || 0), 0);
+  const stockSaleValue = store.products.reduce((s, p) => s + Math.max(0, p.stock) * p.price, 0);
+  const soldUnits = store.sales.reduce((s, x) => s + x.quantity, 0);
+  const soldRevenue = store.sales.reduce((s, x) => s + x.total, 0);
+  const soldCost = store.sales.reduce((s, x) => s + x.quantity * (x.unitCost || 0), 0);
+  return {
+    stockUnits,
+    stockCostValue: roundMoney(stockCostValue),
+    stockSaleValue: roundMoney(stockSaleValue),
+    soldUnits,
+    soldRevenue: roundMoney(soldRevenue),
+    soldCost: roundMoney(soldCost),
+    profit: roundMoney(soldRevenue - soldCost),
+  };
+}
+
+/** Split collected money on a closed session into snooker vs product. */
+function sessionRevenueSplit(session: Session) {
+  const extras = sessionSales(session.id).reduce((s, x) => s + x.total, 0);
+  const snookerBill = Math.max(0, roundMoney(session.finalAmount - extras));
+  const paid = Math.max(0, session.paidAmount);
+  const snookerCollected = Math.min(paid, snookerBill);
+  const productCollected = Math.max(0, roundMoney(paid - snookerCollected));
+  return { snookerBill, extras, snookerCollected, productCollected };
 }
 
 /** Server/Firestore: inject store for this request. Pass null to force a fresh seed. */
@@ -355,6 +400,20 @@ function dashboard(preset: DatePreset = "today") {
       return d >= from && d <= to;
     })
     .reduce((s, p) => s + p.amount, 0);
+  const closedInRange = store.sessions.filter((s) => {
+    if (s.status !== "CLOSED") return false;
+    const t = new Date(s.endTime ?? s.startTime);
+    return t >= from && t <= to;
+  });
+  let snookerRevenue = 0;
+  let productRevenue = 0;
+  for (const s of closedInRange) {
+    const split = sessionRevenueSplit(s);
+    snookerRevenue += split.snookerCollected;
+    productRevenue += split.productCollected;
+  }
+  snookerRevenue = roundMoney(snookerRevenue);
+  productRevenue = roundMoney(productRevenue);
   const expenses = store.expenses
     .filter((e) => {
       const d = new Date(e.date);
@@ -418,6 +477,8 @@ function dashboard(preset: DatePreset = "today") {
       todaySessions: todaySessions.length,
       todayCustomers: new Set(todaySessions.map((s) => s.customerId).filter(Boolean)).size,
       todayRevenue: revenue,
+      snookerRevenue,
+      productRevenue,
       todayExpenses: expenses,
       todayProfit: revenue - expenses,
       active: tableRows.filter((t) => t.status === "PLAYING").length,
@@ -491,6 +552,15 @@ function report(preset: DatePreset) {
     return d >= range.from && d <= range.to;
   });
   const revenue = paymentsInRange.reduce((s, p) => s + p.amount, 0);
+  let snookerRevenue = 0;
+  let productRevenue = 0;
+  for (const s of sessions) {
+    const split = sessionRevenueSplit(s);
+    snookerRevenue += split.snookerCollected;
+    productRevenue += split.productCollected;
+  }
+  snookerRevenue = roundMoney(snookerRevenue);
+  productRevenue = roundMoney(productRevenue);
   const paymentByMethodMap = new Map<string, number>();
   for (const p of paymentsInRange) {
     const method = normalizePaymentMethod(p.method);
@@ -517,6 +587,8 @@ function report(preset: DatePreset) {
       sessions: sessions.length,
       hours: sessions.reduce((s, x) => s + x.durationMs, 0) / 3_600_000,
       revenue,
+      snookerRevenue,
+      productRevenue,
       discounts: sessions.reduce((s, x) => s + x.discount, 0),
       pending: sessions.reduce((s, x) => s + x.pendingAmount, 0),
       net: revenue,
@@ -726,12 +798,21 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ ok: true });
   }
-  if (path === "/api/products" && method === "GET") return ok({ products: store.products });
+  if (path === "/api/products" && method === "GET") {
+    return ok({
+      products: store.products.map((p) => ({
+        ...p,
+        costPrice: p.costPrice || 0,
+      })),
+      summary: productSummary(store),
+    });
+  }
   if (path === "/api/products" && method === "POST") {
     const product: Product = {
       id: nid("prd"),
       name: String(body.name || "Item"),
       price: Number(body.price || 0),
+      costPrice: Number(body.costPrice || 0),
       category: String(body.category || "Drinks"),
       stock: Number(body.stock ?? 0),
     };
@@ -764,6 +845,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           id: nid("prd"),
           name: manualName,
           price: manualPrice,
+          costPrice: 0,
           category: "Manual",
           stock: 9999,
         };
@@ -781,6 +863,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       sessionId: body.sessionId ? String(body.sessionId) : null,
       quantity: qty,
       unitPrice,
+      unitCost: product.costPrice || 0,
       total: unitPrice * qty,
       product: { name: product.name },
     };

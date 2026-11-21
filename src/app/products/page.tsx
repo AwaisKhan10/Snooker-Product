@@ -11,16 +11,33 @@ import { SelectField } from "@/components/select-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 
-type Product = { id: string; name: string; price: number; category: string; stock: number };
+type Product = {
+  id: string;
+  name: string;
+  price: number;
+  costPrice: number;
+  category: string;
+  stock: number;
+};
 type Session = { id: string; table: { name: string }; customer?: { name: string } | null; status: string };
+type Summary = {
+  stockUnits: number;
+  stockCostValue: number;
+  stockSaleValue: number;
+  soldUnits: number;
+  soldRevenue: number;
+  soldCost: number;
+  profit: number;
+};
 
 export default function ProductsPage() {
   const { t } = useI18n();
   const toast = useToast();
   const { isAdmin } = useMe();
   const [products, setProducts] = useState<Product[]>([]);
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [form, setForm] = useState({ name: "", price: 100, category: "Drinks", stock: 20 });
+  const [form, setForm] = useState({ name: "", price: 100, costPrice: 0, category: "Drinks", stock: 20 });
   const [sessionId, setSessionId] = useState("");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -28,7 +45,9 @@ export default function ProductsPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function load() {
-    setProducts((await api<{ products: Product[] }>("/api/products")).products);
+    const d = await api<{ products: Product[]; summary: Summary }>("/api/products");
+    setProducts(d.products);
+    setSummary(d.summary);
     setSessions((await api<{ sessions: Session[] }>("/api/sessions?status=ACTIVE")).sessions);
   }
   useEffect(() => { load(); }, []);
@@ -39,7 +58,7 @@ export default function ProductsPage() {
     try {
       await api("/api/products", { method: "POST", body: JSON.stringify(form) });
       toast(t.common.saved);
-      setForm({ name: "", price: 100, category: "Drinks", stock: 20 });
+      setForm({ name: "", price: 100, costPrice: 0, category: "Drinks", stock: 20 });
       setOpen(false);
       load();
     } catch (e) {
@@ -58,6 +77,32 @@ export default function ProductsPage() {
         ) : null}
       </div>
 
+      {summary ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          <div className="kpi">
+            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.products.stockValueCost}</div>
+            <div className="text-xl font-bold mt-1">{money(summary.stockCostValue)}</div>
+            <div className="text-xs mt-1" style={{ color: "var(--muted)" }}>{summary.stockUnits} {t.products.units}</div>
+          </div>
+          <div className="kpi">
+            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.products.stockValueSale}</div>
+            <div className="text-xl font-bold mt-1">{money(summary.stockSaleValue)}</div>
+          </div>
+          <div className="kpi">
+            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.products.customerSales}</div>
+            <div className="text-xl font-bold mt-1">{money(summary.soldRevenue)}</div>
+            <div className="text-xs mt-1" style={{ color: "var(--muted)" }}>{summary.soldUnits} {t.products.unitsSold}</div>
+          </div>
+          <div className="kpi">
+            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.products.productProfit}</div>
+            <div className="text-xl font-bold mt-1 text-[#d4af37]">{money(summary.profit)}</div>
+            <div className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+              {t.products.soldCost}: {money(summary.soldCost)}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <label className="grid gap-1 text-sm mb-4 max-w-sm">
         {t.nav.activeSessions}
         <SelectField value={sessionId} onChange={(e) => setSessionId(e.target.value)}>
@@ -73,7 +118,10 @@ export default function ProductsPage() {
           <div key={p.id} className="kpi">
             <div className="font-bold">{p.name}</div>
             <div className="text-sm" style={{ color: "var(--muted)" }}>{p.category} · {t.products.stock}: {p.stock}</div>
-            <div className="text-xl text-[#d4af37] my-2">{money(p.price)}</div>
+            <div className="text-xl text-[#d4af37] mt-2">{money(p.price)}</div>
+            <div className="text-xs mb-2" style={{ color: "var(--muted)" }}>
+              {t.products.costPrice}: {money(p.costPrice || 0)}
+            </div>
             <div className="flex flex-col gap-2">
               <LoadingButton
                 className="btn-felt w-full"
@@ -134,8 +182,11 @@ export default function ProductsPage() {
         <label className="grid gap-1 text-sm">{t.products.name}
           <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </label>
-        <label className="grid gap-1 text-sm">{t.products.price}
-          <input className="input" type="number" value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} />
+        <label className="grid gap-1 text-sm">{t.products.costPrice}
+          <input className="input" type="number" min={0} value={form.costPrice} onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value) })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.products.salePrice}
+          <input className="input" type="number" min={0} value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} />
         </label>
         <label className="grid gap-1 text-sm">{t.products.category}
           <input className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />

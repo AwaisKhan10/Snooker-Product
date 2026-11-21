@@ -122,9 +122,11 @@ export default function DashboardPage() {
     if (!isAdmin) return floor;
     return [
       [t.reports.totalRevenue, money(k.todayRevenue, data.currency)],
+      [t.reports.snookerRevenue, money(k.snookerRevenue ?? 0, data.currency)],
+      [t.reports.productRevenue, money(k.productRevenue ?? 0, data.currency)],
+      [t.reports.profit, money(k.todayProfit, data.currency)],
       [t.reports.totalCustomers, k.todayCustomers],
       [t.reports.totalSessions, k.todaySessions],
-      [t.reports.profit, money(k.todayProfit, data.currency)],
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
       [t.dashboard.playing, k.playing],
