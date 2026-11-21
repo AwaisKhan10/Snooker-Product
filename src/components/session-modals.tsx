@@ -8,6 +8,8 @@ import { api } from "@/lib/client-api";
 import { useI18n } from "@/i18n/provider";
 import { SelectField } from "@/components/select-field";
 import { Snackbar, type SnackbarState } from "@/components/snackbar";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
+import { fromLocalInputValue, toLocalInputValue } from "@/lib/datetime-local";
 
 type Customer = { id: string; name: string; phone?: string | null };
 type Product = { id: string; name: string; price: number };
@@ -19,7 +21,42 @@ type SessionLite = {
   hourlyRate: number;
   customer?: { name: string } | null;
   sales?: SaleLine[];
+  status?: string;
+  pausedAt?: string | null;
+  pausedMs?: number;
 };
+
+function paymentMethodLabel(t: ReturnType<typeof useI18n>["t"], method: PaymentMethod): string {
+  const map: Record<PaymentMethod, string> = {
+    CASH: t.payment.cash,
+    EASYPAISA: t.payment.easypaisa,
+    JAZZCASH: t.payment.jazzcash,
+    CARD: t.payment.card,
+    BANK: t.payment.bank,
+    OTHER: t.payment.other,
+  };
+  return map[method];
+}
+
+function PaymentMethodSelect({
+  value,
+  onChange,
+}: {
+  value: PaymentMethod;
+  onChange: (v: PaymentMethod) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <label className="grid gap-1 text-sm mb-3">
+      {t.payment.method}
+      <SelectField value={value} onChange={(e) => onChange(e.target.value as PaymentMethod)}>
+        {PAYMENT_METHODS.map((m) => (
+          <option key={m} value={m}>{paymentMethodLabel(t, m)}</option>
+        ))}
+      </SelectField>
+    </label>
+  );
+}
 
 export function StartModal({
   open,
@@ -39,6 +76,7 @@ export function StartModal({
   const [customerId, setCustomerId] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [startAt, setStartAt] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -46,6 +84,7 @@ export function StartModal({
     setCustomerId("");
     setName("");
     setPhone("");
+    setStartAt(toLocalInputValue(new Date()));
     api<{ customers: Customer[] }>("/api/customers").then((d) => setCustomers(d.customers));
   }, [open]);
 
@@ -54,6 +93,7 @@ export function StartModal({
   async function start() {
     setBusy(true);
     try {
+      const parsed = fromLocalInputValue(startAt);
       await api("/api/sessions", {
         method: "POST",
         body: JSON.stringify({
@@ -62,6 +102,7 @@ export function StartModal({
           customerId: customerId || undefined,
           customerName: customerId ? undefined : name || undefined,
           customerPhone: phone || undefined,
+          startTime: parsed ? parsed.toISOString() : undefined,
         }),
       });
       onDone();
@@ -90,6 +131,17 @@ export function StartModal({
             <input className="input" placeholder={t.customer.phone} value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
         )}
+        <label className="grid gap-1 text-sm mb-1">
+          {t.session.startAt}
+          <input
+            className="input"
+            type="datetime-local"
+            value={startAt}
+            max={toLocalInputValue(new Date())}
+            onChange={(e) => setStartAt(e.target.value)}
+          />
+        </label>
+        <p className="text-xs mb-4" style={{ color: "var(--muted)" }}>{t.session.startAtHint}</p>
         <div className="flex gap-2 justify-end">
           <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
           <button className="btn btn-gold" disabled={busy} onClick={start}>{t.table.start}</button>
@@ -119,6 +171,7 @@ export function StopModal({
   const [discount, setDiscount] = useState(0);
   const [paid, setPaid] = useState(0);
   const [reason, setReason] = useState("");
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("CASH");
   const [busy, setBusy] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<SaleLine[]>([]);
@@ -127,6 +180,9 @@ export function StopModal({
   const [manualQty, setManualQty] = useState(1);
   const [adding, setAdding] = useState(false);
   const [snack, setSnack] = useState<SnackbarState>(null);
+  const [liveStatus, setLiveStatus] = useState("ACTIVE");
+  const [pausedAt, setPausedAt] = useState<string | null>(null);
+  const [pausedMs, setPausedMs] = useState(0);
   const paidTouched = useRef(false);
 
   function showSnack(message: string) {
@@ -141,6 +197,11 @@ export function StopModal({
     const d = await api<{ sessions: SessionLite[] }>("/api/sessions?status=ACTIVE");
     const live = d.sessions.find((s) => s.id === sessionId);
     setSales(live?.sales ?? []);
+    if (live) {
+      setLiveStatus(live.status ?? "ACTIVE");
+      setPausedAt(live.pausedAt ?? null);
+      setPausedMs(live.pausedMs ?? 0);
+    }
     return live;
   }
 
@@ -149,20 +210,33 @@ export function StopModal({
     paidTouched.current = false;
     setDiscount(0);
     setReason("");
+    setPayMethod("CASH");
     setManualName("");
     setManualPrice("");
     setManualQty(1);
     setSales(session.sales ?? []);
+    setLiveStatus(session.status ?? "ACTIVE");
+    setPausedAt(session.pausedAt ?? null);
+    setPausedMs(session.pausedMs ?? 0);
     const id = setInterval(() => setNow(new Date()), 1000);
     api<{ products: Product[] }>("/api/products").then((d) => setProducts(d.products));
     refreshSales(session.id);
     return () => clearInterval(id);
   }, [open, session?.id]);
 
+  const isPaused = liveStatus === "PAUSED" || !!pausedAt;
+
   const calc = useMemo(() => {
     if (!session) return null;
-    return calculateBill(new Date(session.startTime), now, session.hourlyRate, method);
-  }, [session, now, method]);
+    return calculateBill(
+      new Date(session.startTime),
+      now,
+      session.hourlyRate,
+      method,
+      pausedMs,
+      isPaused && pausedAt ? new Date(pausedAt) : null,
+    );
+  }, [session, now, method, pausedMs, pausedAt, isPaused]);
 
   const extras = useMemo(
     () => sales.reduce((sum, line) => sum + Number(line.total || 0), 0),
@@ -231,6 +305,7 @@ export function StopModal({
           sessionId: session!.id,
           discount,
           paidAmount: paid,
+          paymentMethod: payMethod,
           adjustmentReason: reason,
         }),
       });
@@ -247,6 +322,7 @@ export function StopModal({
         <h3 className="text-xl font-bold mb-1">{t.session.stopSession}</h3>
         <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>
           {session.customer?.name ?? t.session.walkIn} · {format(new Date(session.startTime), "hh:mm a")} → {format(now, "hh:mm a")}
+          {isPaused ? ` · ${t.table.paused}` : ""}
         </p>
         <div className="grid grid-cols-2 gap-3 mb-4 text-sm">
           <div className="kpi">{t.table.duration}<div className="text-lg font-bold">{formatDuration(calc.durationMs)}</div></div>
@@ -333,7 +409,7 @@ export function StopModal({
           <div className="font-bold">{t.session.final}: {money(finalAmount, currency)}</div>
           <div>{t.session.remaining}: {money(remaining, currency)}</div>
         </div>
-        <label className="grid gap-1 text-sm mb-4">
+        <label className="grid gap-1 text-sm mb-3">
           {t.session.paid}
           <input
             className="input"
@@ -346,12 +422,188 @@ export function StopModal({
             }}
           />
         </label>
+        {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
         <div className="flex gap-2 justify-end">
           <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
           <button className="btn btn-danger" disabled={busy} onClick={close}>{t.session.close}</button>
         </div>
       </div>
       <Snackbar snack={snack} onClose={() => setSnack(null)} />
+    </div>
+  );
+}
+
+export function ManualSessionModal({
+  open,
+  onClose,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { t } = useI18n();
+  const [tables, setTables] = useState<Array<{ id: string; name: string; hourlyRate: number }>>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [tableId, setTableId] = useState("");
+  const [customerId, setCustomerId] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [startAt, setStartAt] = useState("");
+  const [endAt, setEndAt] = useState("");
+  const [paid, setPaid] = useState(0);
+  const [discount, setDiscount] = useState(0);
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("CASH");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [currency, setCurrency] = useState("Rs.");
+  const [billingMethod, setBillingMethod] = useState<BillingMethod>("PER_MINUTE");
+  const paidTouched = useRef(false);
+
+  useEffect(() => {
+    if (!open) return;
+    paidTouched.current = false;
+    const now = new Date();
+    const hourAgo = new Date(now.getTime() - 60 * 60_000);
+    setStartAt(toLocalInputValue(hourAgo));
+    setEndAt(toLocalInputValue(now));
+    setCustomerId("");
+    setName("");
+    setPhone("");
+    setPaid(0);
+    setDiscount(0);
+    setPayMethod("CASH");
+    setNotes("");
+    Promise.all([
+      api<{ tables: Array<{ id: string; name: string; hourlyRate: number }> }>("/api/tables"),
+      api<{ customers: Customer[] }>("/api/customers"),
+      api<{ settings: { currency: string; billingMethod: BillingMethod } }>("/api/settings"),
+    ]).then(([tb, cu, st]) => {
+      setTables(tb.tables);
+      setTableId(tb.tables[0]?.id ?? "");
+      setCustomers(cu.customers);
+      setCurrency(st.settings.currency);
+      setBillingMethod(st.settings.billingMethod);
+    });
+  }, [open]);
+
+  const table = tables.find((x) => x.id === tableId);
+  const startDate = fromLocalInputValue(startAt);
+  const endDate = fromLocalInputValue(endAt);
+  const preview = startDate && endDate && table && endDate > startDate
+    ? calculateBill(startDate, endDate, table.hourlyRate, billingMethod)
+    : null;
+  const finalAmount = preview ? applyAdjustments(preview.automaticAmount, discount, 0) : 0;
+
+  useEffect(() => {
+    if (!open || !preview) return;
+    if (!paidTouched.current) setPaid(finalAmount);
+  }, [open, finalAmount, preview]);
+
+  if (!open) return null;
+
+  async function save() {
+    if (!startDate || !endDate || !tableId) return;
+    setBusy(true);
+    try {
+      await api("/api/sessions", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "manual",
+          tableId,
+          customerId: customerId || undefined,
+          customerName: customerId ? undefined : name || undefined,
+          customerPhone: phone || undefined,
+          startTime: startDate.toISOString(),
+          endTime: endDate.toISOString(),
+          discount,
+          paidAmount: paid,
+          paymentMethod: payMethod,
+          notes: notes || undefined,
+        }),
+      });
+      onDone();
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-xl font-bold mb-1">{t.session.addPast}</h3>
+        <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>{t.session.addPastHint}</p>
+
+        <label className="grid gap-1 text-sm mb-3">
+          {t.table.table}
+          <SelectField value={tableId} onChange={(e) => setTableId(e.target.value)}>
+            {tables.map((tb) => (
+              <option key={tb.id} value={tb.id}>{tb.name}</option>
+            ))}
+          </SelectField>
+        </label>
+
+        <label className="grid gap-1 text-sm mb-3">
+          {t.session.selectCustomer}
+          <SelectField value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+            <option value="">{t.session.walkIn}</option>
+            {customers.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </SelectField>
+        </label>
+        {!customerId && (
+          <div className="grid gap-3 mb-3">
+            <input className="input" placeholder={t.customer.name} value={name} onChange={(e) => setName(e.target.value)} />
+            <input className="input" placeholder={t.customer.phone} value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+        )}
+
+        <label className="grid gap-1 text-sm mb-3">
+          {t.session.startAt}
+          <input className="input" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+        </label>
+        <label className="grid gap-1 text-sm mb-3">
+          {t.session.endAt}
+          <input className="input" type="datetime-local" value={endAt} onChange={(e) => setEndAt(e.target.value)} />
+        </label>
+
+        {preview && (
+          <div className="grid grid-cols-2 gap-3 mb-3 text-sm">
+            <div className="kpi">{t.table.duration}<div className="font-bold">{formatDuration(preview.durationMs)}</div></div>
+            <div className="kpi">{t.session.final}<div className="font-bold">{money(finalAmount, currency)}</div></div>
+          </div>
+        )}
+
+        <label className="grid gap-1 text-sm mb-3">
+          {t.session.discount}
+          <input className="input" type="number" min={0} value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+        </label>
+        <label className="grid gap-1 text-sm mb-3">
+          {t.session.paid}
+          <input
+            className="input"
+            type="number"
+            min={0}
+            value={paid}
+            onChange={(e) => {
+              paidTouched.current = true;
+              setPaid(Number(e.target.value));
+            }}
+          />
+        </label>
+        {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
+        <label className="grid gap-1 text-sm mb-4">
+          {t.session.notes}
+          <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </label>
+
+        <div className="flex gap-2 justify-end">
+          <button className="btn btn-ghost" onClick={onClose}>{t.session.cancel}</button>
+          <button className="btn btn-gold" disabled={busy || !preview} onClick={save}>{t.session.addPast}</button>
+        </div>
+      </div>
     </div>
   );
 }

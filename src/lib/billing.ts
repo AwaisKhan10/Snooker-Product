@@ -20,9 +20,19 @@ export function billedMinutes(durationMinutes: number, method: BillingMethod): n
   }
 }
 
-export function calculateBill(
+/** Elapsed play time excluding pauses. If currently paused, freezes at pausedAt. */
+export function sessionElapsedMs(
   startTime: Date,
-  endTime: Date,
+  now: Date,
+  pausedMs = 0,
+  pausedAt: Date | null = null,
+): number {
+  const endMs = pausedAt ? pausedAt.getTime() : now.getTime();
+  return Math.max(0, endMs - startTime.getTime() - pausedMs);
+}
+
+export function calculateBillFromDuration(
+  durationMs: number,
   hourlyRate: number,
   method: BillingMethod,
 ): {
@@ -31,11 +41,28 @@ export function calculateBill(
   billedMinutes: number;
   automaticAmount: number;
 } {
-  const durationMs = Math.max(0, endTime.getTime() - startTime.getTime());
-  const durationMinutes = durationMs / 60_000;
+  const safeMs = Math.max(0, durationMs);
+  const durationMinutes = safeMs / 60_000;
   const billed = billedMinutes(durationMinutes, method);
   const automaticAmount = roundMoney((billed * hourlyRate) / 60);
-  return { durationMs, durationMinutes, billedMinutes: billed, automaticAmount };
+  return { durationMs: safeMs, durationMinutes, billedMinutes: billed, automaticAmount };
+}
+
+export function calculateBill(
+  startTime: Date,
+  endTime: Date,
+  hourlyRate: number,
+  method: BillingMethod,
+  pausedMs = 0,
+  pausedAt: Date | null = null,
+): {
+  durationMs: number;
+  durationMinutes: number;
+  billedMinutes: number;
+  automaticAmount: number;
+} {
+  const durationMs = sessionElapsedMs(startTime, endTime, pausedMs, pausedAt);
+  return calculateBillFromDuration(durationMs, hourlyRate, method);
 }
 
 export function applyAdjustments(

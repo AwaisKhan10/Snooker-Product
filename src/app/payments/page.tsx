@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
+import { SelectField } from "@/components/select-field";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 
 type Payment = {
   id: string;
@@ -25,11 +27,26 @@ type Pending = {
   table: { name: string };
 };
 
+function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
+  const key = method.toUpperCase() as PaymentMethod;
+  const map: Record<PaymentMethod, string> = {
+    CASH: t.payment.cash,
+    EASYPAISA: t.payment.easypaisa,
+    JAZZCASH: t.payment.jazzcash,
+    CARD: t.payment.card,
+    BANK: t.payment.bank,
+    OTHER: t.payment.other,
+  };
+  return map[key] ?? method;
+}
+
 export default function PaymentsPage() {
   const { t } = useI18n();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [amount, setAmount] = useState<Record<string, number>>({});
+  const [methodById, setMethodById] = useState<Record<string, PaymentMethod>>({});
+  const [filterMethod, setFilterMethod] = useState("");
 
   async function load() {
     const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
@@ -38,10 +55,24 @@ export default function PaymentsPage() {
   }
   useEffect(() => { load(); }, []);
 
+  const filteredPayments = useMemo(
+    () => (filterMethod ? payments.filter((p) => p.method === filterMethod) : payments),
+    [payments, filterMethod],
+  );
+
+  const byMethod = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of payments) {
+      map.set(p.method, (map.get(p.method) ?? 0) + p.amount);
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [payments]);
+
   return (
     <AppShell>
       <h1 className="font-[family-name:var(--font-display)] text-3xl mb-5">{t.nav.payments}</h1>
-      <h2 className="font-semibold mb-3">{t.dashboard.unpaid}</h2>
+
+      <h2 className="font-semibold mb-3">{t.payment.debts}</h2>
       <div className="table-wrap mb-6">
         <table className="data">
           <thead>
@@ -51,6 +82,7 @@ export default function PaymentsPage() {
               <th>{t.session.final}</th>
               <th>{t.session.paid}</th>
               <th>{t.session.remaining}</th>
+              <th>{t.payment.method}</th>
               <th></th>
             </tr>
           </thead>
@@ -62,19 +94,75 @@ export default function PaymentsPage() {
                 <td>{money(p.finalAmount)}</td>
                 <td>{money(p.paidAmount)}</td>
                 <td>{money(p.pendingAmount)}</td>
+                <td>
+                  <SelectField
+                    autoWidth
+                    className="!w-36"
+                    value={methodById[p.id] ?? "CASH"}
+                    onChange={(e) => setMethodById({ ...methodById, [p.id]: e.target.value as PaymentMethod })}
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>{methodLabel(t, m)}</option>
+                    ))}
+                  </SelectField>
+                </td>
                 <td className="flex gap-2">
-                  <input className="input !w-28" type="number" value={amount[p.id] ?? p.pendingAmount} onChange={(e) => setAmount({ ...amount, [p.id]: Number(e.target.value) })} />
-                  <button className="btn btn-gold" onClick={async () => {
-                    await api("/api/payments", { method: "POST", body: JSON.stringify({ sessionId: p.id, amount: amount[p.id] ?? p.pendingAmount }) });
-                    load();
-                  }}>{t.payment.receive}</button>
+                  <input
+                    className="input !w-28"
+                    type="number"
+                    value={amount[p.id] ?? p.pendingAmount}
+                    onChange={(e) => setAmount({ ...amount, [p.id]: Number(e.target.value) })}
+                  />
+                  <button
+                    className="btn btn-gold"
+                    onClick={async () => {
+                      await api("/api/payments", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          sessionId: p.id,
+                          amount: amount[p.id] ?? p.pendingAmount,
+                          method: methodById[p.id] ?? "CASH",
+                        }),
+                      });
+                      load();
+                    }}
+                  >
+                    {t.payment.receive}
+                  </button>
                 </td>
               </tr>
             ))}
+            {pending.length === 0 && (
+              <tr>
+                <td colSpan={7} style={{ color: "var(--muted)" }}>—</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      <h2 className="font-semibold mb-3">{t.nav.payments}</h2>
+
+      <h2 className="font-semibold mb-3">{t.payment.byMethod}</h2>
+      <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3 mb-6">
+        {byMethod.map(([method, total]) => (
+          <div key={method} className="kpi">
+            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{methodLabel(t, method)}</div>
+            <div className="text-xl font-bold mt-1">{money(total)}</div>
+          </div>
+        ))}
+        {byMethod.length === 0 && (
+          <div className="kpi" style={{ color: "var(--muted)" }}>—</div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <h2 className="font-semibold">{t.nav.payments}</h2>
+        <SelectField autoWidth className="!w-44" value={filterMethod} onChange={(e) => setFilterMethod(e.target.value)}>
+          <option value="">{t.payment.allMethods}</option>
+          {PAYMENT_METHODS.map((m) => (
+            <option key={m} value={m}>{methodLabel(t, m)}</option>
+          ))}
+        </SelectField>
+      </div>
       <div className="table-wrap">
         <table className="data">
           <thead>
@@ -88,13 +176,13 @@ export default function PaymentsPage() {
             </tr>
           </thead>
           <tbody>
-            {payments.map((p) => (
+            {filteredPayments.map((p) => (
               <tr key={p.id}>
                 <td>{format(new Date(p.createdAt), "dd MMM hh:mm a")}</td>
                 <td>{p.customer?.name ?? "—"}</td>
                 <td>{p.session?.table.name ?? "—"}</td>
                 <td>{money(p.amount)}</td>
-                <td>{p.method}</td>
+                <td>{methodLabel(t, p.method)}</td>
                 <td>{p.user.name}</td>
               </tr>
             ))}

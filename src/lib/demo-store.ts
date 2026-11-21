@@ -6,6 +6,7 @@ import {
   type BillingMethod,
 } from "@/lib/billing";
 import { rangeFromPreset, type DatePreset } from "@/lib/dates";
+import { normalizePaymentMethod } from "@/lib/payments";
 
 export const DEMO_COOKIE = "sc_demo";
 export const DEMO_USER_KEY = "sc_demo_user";
@@ -48,9 +49,22 @@ type Session = {
   paidAmount: number;
   pendingAmount: number;
   paymentStatus: string;
-  status: string;
+  status: string; // ACTIVE | PAUSED | CLOSED
+  pausedAt: string | null;
+  pausedMs: number;
   notes: string | null;
 };
+
+function isOpenSession(s: Session) {
+  return s.status === "ACTIVE" || s.status === "PAUSED";
+}
+
+function sessionPause(s: Session) {
+  return {
+    pausedMs: s.pausedMs || 0,
+    pausedAt: s.pausedAt ? new Date(s.pausedAt) : null,
+  };
+}
 type Payment = {
   id: string;
   sessionId: string | null;
@@ -191,6 +205,8 @@ function seed(): Store {
         pendingAmount,
         paymentStatus: derivePaymentStatus(finalAmount, paidAmount, discount),
         status: "CLOSED",
+        pausedAt: null,
+        pausedMs: 0,
         notes: null,
       });
       if (extras) {
@@ -243,6 +259,8 @@ function seed(): Store {
       pendingAmount: 0,
       paymentStatus: "UNPAID",
       status: "ACTIVE",
+      pausedAt: null,
+      pausedMs: 0,
       notes: null,
     });
   }
@@ -286,6 +304,14 @@ function seed(): Store {
 
 let memory: Store | null = null;
 
+function normalizeStore(store: Store): Store {
+  for (const s of store.sessions) {
+    if (typeof s.pausedMs !== "number") s.pausedMs = 0;
+    if (s.pausedAt === undefined) s.pausedAt = null;
+  }
+  return store;
+}
+
 function load(): Store {
   if (memory) return memory;
   if (typeof window !== "undefined") {
@@ -295,7 +321,7 @@ function load(): Store {
         const parsed = JSON.parse(raw) as Store;
         // Keep club at 4 tables — refresh demo data if older seeds had more.
         if (Array.isArray(parsed.tables) && parsed.tables.length === 4) {
-          memory = parsed;
+          memory = normalizeStore(parsed);
           return memory;
         }
       }
@@ -347,7 +373,7 @@ function log(details: string) {
 function decorateSession(s: Session) {
   const settings = load().settings;
   const sales = sessionSales(s.id);
-  if (s.status !== "ACTIVE") {
+  if (!isOpenSession(s)) {
     return {
       ...s,
       customer: customerById(s.customerId),
@@ -355,7 +381,15 @@ function decorateSession(s: Session) {
       sales,
     };
   }
-  const calc = calculateBill(new Date(s.startTime), new Date(), s.hourlyRate, settings.billingMethod);
+  const pause = sessionPause(s);
+  const calc = calculateBill(
+    new Date(s.startTime),
+    new Date(),
+    s.hourlyRate,
+    settings.billingMethod,
+    pause.pausedMs,
+    pause.pausedAt,
+  );
   const extras = sales.reduce((a, p) => a + p.total, 0);
   return {
     ...s,
@@ -375,7 +409,7 @@ function dashboard() {
   const now = new Date();
   const tables = [...store.tables].sort((a, b) => a.sortOrder - b.sortOrder);
   const tableRows = tables.map((table) => {
-    const active = store.sessions.find((s) => s.tableId === table.id && s.status === "ACTIVE");
+    const active = store.sessions.find((s) => s.tableId === table.id && isOpenSession(s));
     if (!active) {
       return {
         id: table.id,
@@ -387,9 +421,20 @@ function dashboard() {
         hourlyRate: table.hourlyRate,
         currentBill: 0,
         sessionId: null,
+        sessionStatus: null as string | null,
+        pausedAt: null as string | null,
+        pausedMs: 0,
       };
     }
-    const calc = calculateBill(new Date(active.startTime), now, active.hourlyRate, method);
+    const pause = sessionPause(active);
+    const calc = calculateBill(
+      new Date(active.startTime),
+      now,
+      active.hourlyRate,
+      method,
+      pause.pausedMs,
+      pause.pausedAt,
+    );
     const extras = sessionSales(active.id).reduce((s, x) => s + x.total, 0);
     return {
       id: table.id,
@@ -401,6 +446,9 @@ function dashboard() {
       hourlyRate: active.hourlyRate,
       currentBill: calc.automaticAmount + extras,
       sessionId: active.id,
+      sessionStatus: active.status,
+      pausedAt: active.pausedAt,
+      pausedMs: active.pausedMs || 0,
     };
   });
 
@@ -412,7 +460,7 @@ function dashboard() {
   const revenue =
     closedToday.reduce((s, x) => s + x.finalAmount, 0) +
     todaySessions
-      .filter((s) => s.status === "ACTIVE")
+      .filter((s) => isOpenSession(s))
       .reduce((s, x) => s + sessionSales(x.id).reduce((a, p) => a + p.total, 0), 0);
   const expenses = store.expenses
     .filter((e) => {
@@ -452,6 +500,21 @@ function dashboard() {
       table: tableById(s.tableId)!,
     }));
 
+  const debts = unpaid
+    .slice()
+    .sort((a, b) => b.pendingAmount - a.pendingAmount)
+    .slice(0, 12)
+    .map((s) => ({
+      id: s.id,
+      pendingAmount: s.pendingAmount,
+      finalAmount: s.finalAmount,
+      paidAmount: s.paidAmount,
+      paymentStatus: s.paymentStatus,
+      endTime: s.endTime,
+      customer: customerById(s.customerId),
+      table: tableById(s.tableId),
+    }));
+
   return {
     kpis: {
       totalTables: tables.length,
@@ -468,6 +531,7 @@ function dashboard() {
     },
     tables: tableRows,
     recent,
+    debts,
     charts: {
       revenue: [...dailyMap.entries()].map(([date, v]) => ({ date, value: v.revenue })),
       customers: [...dailyMap.entries()].map(([date, v]) => ({ date, value: v.customers.size })),
@@ -527,6 +591,29 @@ function report(preset: DatePreset) {
     return d >= range.from && d <= range.to;
   }).length;
 
+  const paymentsInRange = store.payments.filter((p) => {
+    const d = new Date(p.createdAt);
+    return d >= range.from && d <= range.to;
+  });
+  const paymentByMethodMap = new Map<string, number>();
+  for (const p of paymentsInRange) {
+    const method = normalizePaymentMethod(p.method);
+    paymentByMethodMap.set(method, (paymentByMethodMap.get(method) ?? 0) + p.amount);
+  }
+  const debts = store.sessions
+    .filter((s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL") && s.pendingAmount > 0)
+    .sort((a, b) => b.pendingAmount - a.pendingAmount)
+    .map((s) => ({
+      id: s.id,
+      pendingAmount: s.pendingAmount,
+      finalAmount: s.finalAmount,
+      paidAmount: s.paidAmount,
+      paymentStatus: s.paymentStatus,
+      endTime: s.endTime,
+      customer: customerById(s.customerId),
+      table: tableById(s.tableId),
+    }));
+
   return {
     range,
     totals: {
@@ -548,6 +635,10 @@ function report(preset: DatePreset) {
     daily: [...dayMap.entries()].map(([date, value]) => ({ date, value })),
     tables: [...tableStats.values()],
     peak,
+    paymentByMethod: [...paymentByMethodMap.entries()]
+      .map(([method, amount]) => ({ method, amount }))
+      .sort((a, b) => b.amount - a.amount),
+    debts,
     sessions: sessions.map(decorateSession),
     expenses,
   };
@@ -737,7 +828,9 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     const to = q.get("to");
     const sessions = store.sessions
       .filter((s) => {
-        if (status && s.status !== status) return false;
+        if (status === "ACTIVE") {
+          if (!isOpenSession(s)) return false;
+        } else if (status && s.status !== status) return false;
         if (payment && s.paymentStatus !== payment) return false;
         if (from && new Date(s.startTime) < new Date(from)) return false;
         if (to && new Date(s.startTime) > new Date(to)) return false;
@@ -771,11 +864,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         store.customers.push(created);
         customerId = created.id;
       }
+      const start = body.startTime ? new Date(body.startTime) : new Date();
+      if (Number.isNaN(start.getTime())) return fail("Invalid start time");
+      if (start.getTime() > Date.now() + 60_000) return fail("Start time cannot be in the future");
       const session: Session = {
         id: nid("ses"),
         customerId,
         tableId: table.id,
-        startTime: iso(new Date()),
+        startTime: iso(start),
         endTime: null,
         durationMs: 0,
         hourlyRate: table.hourlyRate,
@@ -787,6 +883,8 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         pendingAmount: 0,
         paymentStatus: "UNPAID",
         status: "ACTIVE",
+        pausedAt: null,
+        pausedMs: 0,
         notes: null,
       };
       store.sessions.push(session);
@@ -795,16 +893,46 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       persist();
       return ok({ session: decorateSession(session) });
     }
-    if (body.action === "close") {
+    if (body.action === "pause") {
       const session = store.sessions.find((s) => s.id === body.sessionId);
       if (!session || session.status !== "ACTIVE") return fail("Active session not found");
-      const end = new Date();
-      const calc = calculateBill(new Date(session.startTime), end, session.hourlyRate, store.settings.billingMethod);
+      session.status = "PAUSED";
+      session.pausedAt = iso(new Date());
+      log(`${user.name} paused ${tableById(session.tableId)?.name ?? "table"}`);
+      persist();
+      return ok({ session: decorateSession(session) });
+    }
+    if (body.action === "resume") {
+      const session = store.sessions.find((s) => s.id === body.sessionId);
+      if (!session || session.status !== "PAUSED") return fail("Paused session not found");
+      const pausedAt = session.pausedAt ? new Date(session.pausedAt).getTime() : Date.now();
+      session.pausedMs = (session.pausedMs || 0) + Math.max(0, Date.now() - pausedAt);
+      session.pausedAt = null;
+      session.status = "ACTIVE";
+      log(`${user.name} resumed ${tableById(session.tableId)?.name ?? "table"}`);
+      persist();
+      return ok({ session: decorateSession(session) });
+    }
+    if (body.action === "close") {
+      const session = store.sessions.find((s) => s.id === body.sessionId);
+      if (!session || !isOpenSession(session)) return fail("Open session not found");
+      const now = new Date();
+      const pause = sessionPause(session);
+      const calc = calculateBill(
+        new Date(session.startTime),
+        now,
+        session.hourlyRate,
+        store.settings.billingMethod,
+        pause.pausedMs,
+        pause.pausedAt,
+      );
       const extras = sessionSales(session.id).reduce((s, x) => s + x.total, 0);
       const discount = roundMoney(Number(body.discount || 0));
       const snookerFinal = applyAdjustments(calc.automaticAmount, discount, 0);
       const finalAmount = snookerFinal + extras;
       const paidAmount = roundMoney(Number(body.paidAmount || 0));
+      const payMethod = normalizePaymentMethod(body.paymentMethod);
+      const end = pause.pausedAt ?? now;
       session.endTime = iso(end);
       session.durationMs = Math.round(calc.durationMs);
       session.automaticAmount = calc.automaticAmount;
@@ -814,6 +942,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       session.pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
       session.paymentStatus = derivePaymentStatus(finalAmount, paidAmount, discount);
       session.status = "CLOSED";
+      session.pausedAt = null;
       session.notes = body.notes ? String(body.notes) : null;
       const table = tableById(session.tableId);
       if (table) table.status = "AVAILABLE";
@@ -824,11 +953,72 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           customerId: session.customerId,
           userId: user.id,
           amount: paidAmount,
-          method: "CASH",
-          createdAt: iso(end),
+          method: payMethod,
+          createdAt: iso(now),
         });
       }
       log(`${user.name} closed ${table?.name ?? "table"}`);
+      persist();
+      return ok({ session: decorateSession(session) });
+    }
+    if (body.action === "manual") {
+      const table = store.tables.find((t) => t.id === body.tableId);
+      if (!table) return fail("Table not found");
+      const start = new Date(body.startTime);
+      const end = new Date(body.endTime);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return fail("Invalid date/time");
+      if (end.getTime() <= start.getTime()) return fail("End time must be after start time");
+      let customerId = body.customerId ? String(body.customerId) : null;
+      if (!customerId && body.customerName) {
+        const created: Customer = {
+          id: nid("cus"),
+          name: String(body.customerName),
+          phone: body.customerPhone ? String(body.customerPhone) : null,
+          notes: null,
+          createdAt: iso(new Date()),
+        };
+        store.customers.push(created);
+        customerId = created.id;
+      }
+      const calc = calculateBill(start, end, table.hourlyRate, store.settings.billingMethod);
+      const discount = roundMoney(Number(body.discount || 0));
+      const snookerFinal = applyAdjustments(calc.automaticAmount, discount, 0);
+      const finalAmount = snookerFinal;
+      const paidAmount = roundMoney(Number(body.paidAmount ?? finalAmount));
+      const payMethod = normalizePaymentMethod(body.paymentMethod);
+      const session: Session = {
+        id: nid("ses"),
+        customerId,
+        tableId: table.id,
+        startTime: iso(start),
+        endTime: iso(end),
+        durationMs: Math.round(calc.durationMs),
+        hourlyRate: table.hourlyRate,
+        automaticAmount: calc.automaticAmount,
+        discount,
+        manualAdjustment: 0,
+        finalAmount,
+        paidAmount,
+        pendingAmount: roundMoney(Math.max(0, finalAmount - paidAmount)),
+        paymentStatus: derivePaymentStatus(finalAmount, paidAmount, discount),
+        status: "CLOSED",
+        pausedAt: null,
+        pausedMs: 0,
+        notes: body.notes ? String(body.notes) : "Manual entry",
+      };
+      store.sessions.push(session);
+      if (paidAmount > 0) {
+        store.payments.unshift({
+          id: nid("pay"),
+          sessionId: session.id,
+          customerId,
+          userId: user.id,
+          amount: paidAmount,
+          method: payMethod,
+          createdAt: iso(end),
+        });
+      }
+      log(`${user.name} added past session on ${table.name}`);
       persist();
       return ok({ session: decorateSession(session) });
     }
@@ -871,7 +1061,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       customerId: session.customerId,
       userId: user.id,
       amount,
-      method: String(body.method || "CASH"),
+      method: normalizePaymentMethod(body.method || body.paymentMethod),
       createdAt: iso(new Date()),
     });
     persist();

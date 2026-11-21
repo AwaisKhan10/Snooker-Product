@@ -1,9 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
+import { SelectField } from "@/components/select-field";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
@@ -11,6 +13,7 @@ import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import type { DatePreset } from "@/lib/dates";
 import { downloadXlsx } from "@/lib/excel";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 
 type Report = {
   totals: {
@@ -32,7 +35,31 @@ type Report = {
   daily: Array<{ date: string; value: number }>;
   tables: Array<{ name: string; sessions: number; hours: number; revenue: number }>;
   peak: Array<{ label: string; count: number; band: string }>;
+  paymentByMethod: Array<{ method: string; amount: number }>;
+  debts: Array<{
+    id: string;
+    pendingAmount: number;
+    finalAmount: number;
+    paidAmount: number;
+    paymentStatus: string;
+    endTime?: string | null;
+    customer?: { name: string } | null;
+    table?: { name: string } | null;
+  }>;
 };
+
+function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
+  const key = method.toUpperCase() as PaymentMethod;
+  const map: Record<PaymentMethod, string> = {
+    CASH: t.payment.cash,
+    EASYPAISA: t.payment.easypaisa,
+    JAZZCASH: t.payment.jazzcash,
+    CARD: t.payment.card,
+    BANK: t.payment.bank,
+    OTHER: t.payment.other,
+  };
+  return map[key] ?? method;
+}
 
 export default function ReportsPage() {
   return (
@@ -48,6 +75,7 @@ function ReportsInner() {
   const search = useSearchParams();
   const [preset, setPreset] = useState<DatePreset>((search.get("preset") as DatePreset) || "month");
   const [report, setReport] = useState<Report | null>(null);
+  const [methodFilter, setMethodFilter] = useState("");
 
   useEffect(() => {
     const p = search.get("preset") as DatePreset | null;
@@ -60,6 +88,17 @@ function ReportsInner() {
   }
   useEffect(() => { if (isAdmin) load(); }, [preset, isAdmin]);
 
+  const filteredMethods = useMemo(() => {
+    const rows = report?.paymentByMethod ?? [];
+    if (!methodFilter) return rows;
+    return rows.filter((r) => r.method === methodFilter);
+  }, [report, methodFilter]);
+
+  const filteredTotal = useMemo(
+    () => filteredMethods.reduce((s, r) => s + r.amount, 0),
+    [filteredMethods],
+  );
+
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
   const tot = report?.totals;
 
@@ -68,6 +107,18 @@ function ReportsInner() {
     void downloadXlsx(`snooker-${preset}-report.xlsx`, [
       { name: "Daily", rows: report.daily },
       { name: "Tables", rows: report.tables },
+      { name: "PaymentsByMethod", rows: report.paymentByMethod },
+      {
+        name: "Debts",
+        rows: report.debts.map((d) => ({
+          Customer: d.customer?.name ?? "Walk-in",
+          Table: d.table?.name ?? "",
+          Pending: d.pendingAmount,
+          Final: d.finalAmount,
+          Paid: d.paidAmount,
+          Status: d.paymentStatus,
+        })),
+      },
     ]);
   }
 
@@ -75,7 +126,7 @@ function ReportsInner() {
     <AppShell>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.reports}</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {(["today", "week", "month", "year"] as DatePreset[]).map((p) => (
             <button key={p} className={preset === p ? "btn btn-gold" : "btn btn-ghost"} onClick={() => setPreset(p)}>
               {p}
@@ -108,6 +159,69 @@ function ReportsInner() {
             <div className="text-xl font-bold mt-1">{value as string}</div>
           </div>
         ))}
+      </div>
+
+      <div className="kpi mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h3 className="font-semibold">{t.payment.byMethod}</h3>
+          <SelectField autoWidth className="!w-44" value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)}>
+            <option value="">{t.payment.allMethods}</option>
+            {PAYMENT_METHODS.map((m) => (
+              <option key={m} value={m}>{methodLabel(t, m)}</option>
+            ))}
+          </SelectField>
+        </div>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3 mb-3">
+          {filteredMethods.map((row) => (
+            <div key={row.method} className="rounded-xl border px-3 py-3" style={{ borderColor: "var(--line)" }}>
+              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{methodLabel(t, row.method)}</div>
+              <div className="text-xl font-bold mt-1">{money(row.amount)}</div>
+            </div>
+          ))}
+          {filteredMethods.length === 0 && (
+            <div style={{ color: "var(--muted)" }}>—</div>
+          )}
+        </div>
+        <div className="text-sm font-semibold">
+          {methodFilter ? methodLabel(t, methodFilter) : t.payment.allMethods}: {money(filteredTotal)}
+        </div>
+      </div>
+
+      <div className="kpi mb-6">
+        <h3 className="mb-3 font-semibold">{t.payment.debts}</h3>
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>{t.table.customer}</th>
+                <th>{t.table.table}</th>
+                <th>{t.session.final}</th>
+                <th>{t.session.paid}</th>
+                <th>{t.session.remaining}</th>
+                <th>{t.session.paymentStatus}</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(report?.debts ?? []).map((d) => (
+                <tr key={d.id}>
+                  <td>{d.customer?.name ?? "Walk-in"}</td>
+                  <td>{d.table?.name ?? "—"}</td>
+                  <td>{money(d.finalAmount)}</td>
+                  <td>{money(d.paidAmount)}</td>
+                  <td>{money(d.pendingAmount)}</td>
+                  <td>{d.paymentStatus}</td>
+                  <td>{d.endTime ? format(new Date(d.endTime), "dd MMM hh:mm a") : "—"}</td>
+                </tr>
+              ))}
+              {(report?.debts?.length ?? 0) === 0 && (
+                <tr>
+                  <td colSpan={7} style={{ color: "var(--muted)" }}>—</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div className="grid lg:grid-cols-2 gap-4 mb-6">
