@@ -987,8 +987,8 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (body.action === "manual") {
       const table = store.tables.find((t) => t.id === body.tableId);
       if (!table) return fail("Table not found");
-      const start = new Date(body.startTime);
-      const end = new Date(body.endTime);
+      const start = new Date(String(body.startTime ?? ""));
+      const end = new Date(String(body.endTime ?? ""));
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return fail("Invalid date/time");
       if (end.getTime() <= start.getTime()) return fail("End time must be after start time");
       let customerId = body.customerId ? String(body.customerId) : null;
