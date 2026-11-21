@@ -30,6 +30,9 @@ export default function CustomersPage() {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editFor, setEditFor] = useState<Row | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", phone: "", notes: "" });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function load() {
     const d = await api<{ customers: Row[] }>(`/api/customers?q=${encodeURIComponent(q)}`);
@@ -93,25 +96,36 @@ export default function CustomersPage() {
                 <td>{c.stats.lastVisit ? format(new Date(c.stats.lastVisit), "dd MMM") : "—"}</td>
                 {isAdmin ? (
                   <td>
-                    <LoadingButton
-                      className="btn-danger"
-                      loading={deletingId === c.id}
-                      onClick={async () => {
-                        if (!confirm(t.common.confirmDelete)) return;
-                        setDeletingId(c.id);
-                        try {
-                          await api(`/api/customers/${c.id}`, { method: "DELETE" });
-                          toast(t.common.deleted);
-                          load();
-                        } catch (e) {
-                          toast(e instanceof Error ? e.message : t.common.failed);
-                        } finally {
-                          setDeletingId(null);
-                        }
-                      }}
-                    >
-                      {t.common.delete}
-                    </LoadingButton>
+                    <div className="flex flex-wrap gap-2">
+                      <LoadingButton
+                        className="btn-ghost"
+                        onClick={() => {
+                          setEditFor(c);
+                          setEditForm({ name: c.name, phone: c.phone ?? "", notes: c.notes ?? "" });
+                        }}
+                      >
+                        {t.common.edit}
+                      </LoadingButton>
+                      <LoadingButton
+                        className="btn-danger"
+                        loading={deletingId === c.id}
+                        onClick={async () => {
+                          if (!confirm(t.common.confirmDelete)) return;
+                          setDeletingId(c.id);
+                          try {
+                            await api(`/api/customers/${c.id}`, { method: "DELETE" });
+                            toast(t.common.deleted);
+                            load();
+                          } catch (e) {
+                            toast(e instanceof Error ? e.message : t.common.failed);
+                          } finally {
+                            setDeletingId(null);
+                          }
+                        }}
+                      >
+                        {t.common.delete}
+                      </LoadingButton>
+                    </div>
                   </td>
                 ) : null}
               </tr>
@@ -139,6 +153,47 @@ export default function CustomersPage() {
         </label>
         <label className="grid gap-1 text-sm">{t.customer.notes}
           <input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </label>
+      </FormDialog>
+
+      <FormDialog
+        open={!!editFor}
+        title={t.common.edit}
+        onClose={() => setEditFor(null)}
+        footer={
+          <LoadingButton
+            className="btn-gold"
+            loading={savingEdit}
+            onClick={async () => {
+              if (!editFor || !editForm.name.trim()) return;
+              setSavingEdit(true);
+              try {
+                await api(`/api/customers/${editFor.id}`, {
+                  method: "PATCH",
+                  body: JSON.stringify(editForm),
+                });
+                toast(t.common.updated);
+                setEditFor(null);
+                load();
+              } catch (e) {
+                toast(e instanceof Error ? e.message : t.common.failed);
+              } finally {
+                setSavingEdit(false);
+              }
+            }}
+          >
+            {t.common.save}
+          </LoadingButton>
+        }
+      >
+        <label className="grid gap-1 text-sm mb-3">{t.customer.name}
+          <input className="input" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+        </label>
+        <label className="grid gap-1 text-sm mb-3">{t.customer.phone}
+          <input className="input" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} />
+        </label>
+        <label className="grid gap-1 text-sm">{t.customer.notes}
+          <input className="input" value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} />
         </label>
       </FormDialog>
     </AppShell>

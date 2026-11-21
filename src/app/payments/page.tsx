@@ -214,7 +214,7 @@ export default function PaymentsPage() {
                       className="btn-ghost"
                       loading={deletingId === p.id}
                       onClick={async () => {
-                        if (!confirm(t.common.confirmDelete)) return;
+                        if (!confirm(t.common.confirmDeletePayment)) return;
                         setDeletingId(p.id);
                         try {
                           await api(`/api/payments/${p.id}`, { method: "DELETE" });

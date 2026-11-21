@@ -110,6 +110,8 @@ export const en = {
     endAt: "End time",
     pausedSnack: "Timer stopped",
     resumedSnack: "Timer resumed",
+    qarzaHint: "Unpaid {amount} will go to Qarza",
+    sentToQarza: "Bill closed — unpaid amount moved to Qarza",
   },
   payment: {
     paid: "Paid",
@@ -246,6 +248,8 @@ export const en = {
     blocked: "Account blocked",
     unblocked: "Account unblocked",
     confirmDelete: "Delete this item?",
+    confirmDeletePayment: "Delete this payment and remove the related bill from Qarza?",
+    confirmDeleteQarza: "Remove this unpaid bill from Qarza?",
   },
   products: {
     title: "Products / POS",

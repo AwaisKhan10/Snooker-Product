@@ -213,6 +213,8 @@ export function StopModal({
   const [liveStatus, setLiveStatus] = useState("ACTIVE");
   const [pausedAt, setPausedAt] = useState<string | null>(null);
   const [pausedMs, setPausedMs] = useState(0);
+  const [closeCustomerName, setCloseCustomerName] = useState("");
+  const [closeCustomerPhone, setCloseCustomerPhone] = useState("");
   const paidTouched = useRef(false);
 
   function showSnack(message: string) {
@@ -244,6 +246,8 @@ export function StopModal({
     setManualName("");
     setManualPrice("");
     setManualQty(1);
+    setCloseCustomerName(session.customer?.name && session.customer.name !== "Walk-in" ? session.customer.name : "");
+    setCloseCustomerPhone("");
     setSales(session.sales ?? []);
     setLiveStatus(session.status ?? "ACTIVE");
     setPausedAt(session.pausedAt ?? null);
@@ -337,9 +341,12 @@ export function StopModal({
           paidAmount: paid,
           paymentMethod: payMethod,
           adjustmentReason: reason,
+          customerName: closeCustomerName.trim() || undefined,
+          customerPhone: closeCustomerPhone.trim() || undefined,
         }),
       });
-      toast(t.common.saved);
+      const left = Math.max(0, finalAmount - paid);
+      toast(left > 0 ? t.session.sentToQarza : t.common.saved);
       onDone(res.session);
       onClose();
     } catch (e) {
@@ -357,6 +364,26 @@ export function StopModal({
           {session.customer?.name ?? t.session.walkIn} · {format(new Date(session.startTime), "hh:mm a")} → {format(now, "hh:mm a")}
           {isPaused ? ` · ${t.table.paused}` : ""}
         </p>
+        <div className="grid sm:grid-cols-2 gap-3 mb-3">
+          <label className="grid gap-1 text-sm">
+            {t.customer.name}
+            <input
+              className="input"
+              value={closeCustomerName}
+              onChange={(e) => setCloseCustomerName(e.target.value)}
+              placeholder={t.session.walkIn}
+            />
+          </label>
+          <label className="grid gap-1 text-sm">
+            {t.customer.phone}
+            <input
+              className="input"
+              value={closeCustomerPhone}
+              onChange={(e) => setCloseCustomerPhone(e.target.value)}
+              placeholder="03xxxxxxxxx"
+            />
+          </label>
+        </div>
         <div className="grid grid-cols-2 gap-3 mb-4 text-sm">
           <div className="kpi">{t.table.duration}<div className="text-lg font-bold">{formatDuration(calc.durationMs)}</div></div>
           <div className="kpi">{t.session.autoBill}<div className="text-lg font-bold">{money(calc.automaticAmount, currency)}</div></div>
@@ -455,6 +482,11 @@ export function StopModal({
             }}
           />
         </label>
+        {remaining > 0 && (
+          <p className="text-sm mb-3 text-[#d4af37]">
+            {t.session.qarzaHint.replace("{amount}", money(remaining, currency))}
+          </p>
+        )}
         {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
         <div className="flex gap-2 justify-end">
           <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>

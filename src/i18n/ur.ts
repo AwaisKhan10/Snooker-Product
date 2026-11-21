@@ -112,6 +112,8 @@ export const ur: Dictionary = {
     endAt: "ختم ہونے کا وقت",
     pausedSnack: "ٹائمر رک گیا",
     resumedSnack: "ٹائمر دوبارہ چل پڑا",
+    qarzaHint: "بقایا {amount} قرضہ میں چلا جائے گا",
+    sentToQarza: "بل بند — بقایا رقم قرضہ میں بھیج دی گئی",
   },
   payment: {
     paid: "ادا شدہ",
@@ -248,6 +250,8 @@ export const ur: Dictionary = {
     blocked: "اکاؤنٹ بلاک ہو گیا",
     unblocked: "اکاؤنٹ ان بلاک ہو گیا",
     confirmDelete: "یہ آئٹم حذف کریں؟",
+    confirmDeletePayment: "یہ ادائیگی حذف کریں اور متعلقہ بل قرضہ سے بھی ہٹا دیں؟",
+    confirmDeleteQarza: "یہ بقایا بل قرضہ سے ہٹا دیں؟",
   },
   products: {
     title: "پروڈکٹس / POS",

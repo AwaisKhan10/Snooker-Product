@@ -685,6 +685,25 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ customer });
   }
   const customerMatch = path.match(/^\/api\/customers\/([^/]+)$/);
+  if (customerMatch && method === "PATCH") {
+    if (user.role !== "ADMIN") return fail("Owner only");
+    const customer = store.customers.find((c) => c.id === customerMatch[1]);
+    if (!customer) return fail("Customer not found");
+    if (body.name != null) {
+      const name = String(body.name).trim();
+      if (!name) return fail("Customer name is required");
+      customer.name = name;
+    }
+    if (body.phone !== undefined) {
+      customer.phone = body.phone ? String(body.phone).trim() : null;
+    }
+    if (body.notes !== undefined) {
+      customer.notes = body.notes ? String(body.notes) : null;
+    }
+    log(`${user.name} updated customer ${customer.name}`);
+    persist();
+    return ok({ customer });
+  }
   if (customerMatch && method === "DELETE") {
     if (user.role !== "ADMIN") return fail("Admin only");
     const id = customerMatch[1];
@@ -885,6 +904,38 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       const finalAmount = snookerFinal + extras;
       const paidAmount = roundMoney(Number(body.paidAmount || 0));
       const payMethod = normalizePaymentMethod(body.paymentMethod);
+      // Ensure a customer record exists so qarza / history keep name + phone
+      if (body.customerName || body.customerPhone) {
+        const name = String(body.customerName || "").trim() || "Walk-in";
+        const phone = body.customerPhone ? String(body.customerPhone).trim() : null;
+        if (session.customerId) {
+          const existing = store.customers.find((c) => c.id === session.customerId);
+          if (existing) {
+            if (body.customerName) existing.name = name;
+            if (body.customerPhone !== undefined) existing.phone = phone;
+          }
+        } else {
+          const created: Customer = {
+            id: nid("cus"),
+            name,
+            phone,
+            notes: null,
+            createdAt: iso(now),
+          };
+          store.customers.push(created);
+          session.customerId = created.id;
+        }
+      } else if (!session.customerId) {
+        const created: Customer = {
+          id: nid("cus"),
+          name: "Walk-in",
+          phone: null,
+          notes: null,
+          createdAt: iso(now),
+        };
+        store.customers.push(created);
+        session.customerId = created.id;
+      }
       const end = pause.pausedAt ?? now;
       session.endTime = iso(end);
       session.durationMs = Math.round(calc.durationMs);
@@ -910,9 +961,53 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           createdAt: iso(now),
         });
       }
-      log(`${user.name} closed ${table?.name ?? "table"}`);
+      log(
+        `${user.name} closed ${table?.name ?? "table"}` +
+          (session.pendingAmount > 0 ? ` · qarza Rs.${session.pendingAmount}` : ""),
+      );
       persist();
       return ok({ session: decorateSession(session) });
+    }
+    if (body.action === "updateCustomer") {
+      if (user.role !== "ADMIN") return fail("Owner only");
+      const session = store.sessions.find((s) => s.id === body.sessionId);
+      if (!session) return fail("Session not found");
+      const name = String(body.customerName || "").trim();
+      const phone = body.customerPhone != null && String(body.customerPhone).trim()
+        ? String(body.customerPhone).trim()
+        : null;
+      if (!name) return fail("Customer name is required");
+      if (session.customerId) {
+        const existing = store.customers.find((c) => c.id === session.customerId);
+        if (!existing) return fail("Customer not found");
+        existing.name = name;
+        existing.phone = phone;
+      } else {
+        const created: Customer = {
+          id: nid("cus"),
+          name,
+          phone,
+          notes: null,
+          createdAt: iso(new Date()),
+        };
+        store.customers.push(created);
+        session.customerId = created.id;
+      }
+      log(`${user.name} updated customer on session`);
+      persist();
+      return ok({ session: decorateSession(session) });
+    }
+    if (body.action === "voidClosed") {
+      if (user.role !== "ADMIN") return fail("Owner only");
+      const session = store.sessions.find((s) => s.id === body.sessionId);
+      if (!session || session.status !== "CLOSED") return fail("Closed session not found");
+      const sid = session.id;
+      store.payments = store.payments.filter((p) => p.sessionId !== sid);
+      store.sales = store.sales.filter((s) => s.sessionId !== sid);
+      store.sessions = store.sessions.filter((s) => s.id !== sid);
+      log(`${user.name} voided closed bill / qarza on ${tableById(session.tableId)?.name ?? "table"}`);
+      persist();
+      return ok({ ok: true });
     }
     if (body.action === "manual") {
       const table = store.tables.find((t) => t.id === body.tableId);
@@ -992,13 +1087,24 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           user: { name: userById(p.userId)?.name ?? "Staff" },
         })),
       pending: store.sessions
-        .filter((s) => s.status === "CLOSED" && (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL"))
+        .filter(
+          (s) =>
+            s.status === "CLOSED" &&
+            (s.paymentStatus === "UNPAID" || s.paymentStatus === "PARTIAL") &&
+            s.pendingAmount > 0,
+        )
         .sort((a, b) => +new Date(b.endTime ?? b.startTime) - +new Date(a.endTime ?? a.startTime))
-        .map((s) => ({
-          ...s,
-          customer: customerById(s.customerId),
-          table: tableById(s.tableId),
-        })),
+        .map((s) => {
+          const customer = customerById(s.customerId);
+          return {
+            ...s,
+            customerId: s.customerId,
+            customer: customer
+              ? { id: customer.id, name: customer.name, phone: customer.phone }
+              : null,
+            table: tableById(s.tableId),
+          };
+        }),
     });
   }
   if (path === "/api/payments" && method === "POST") {
@@ -1026,16 +1132,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     const id = paymentMatch[1];
     const payment = store.payments.find((p) => p.id === id);
     if (!payment) return fail("Payment not found");
-    if (payment.sessionId) {
-      const session = store.sessions.find((s) => s.id === payment.sessionId);
-      if (session) {
-        session.paidAmount = roundMoney(Math.max(0, session.paidAmount - payment.amount));
-        session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
-        session.paymentStatus = derivePaymentStatus(session.finalAmount, session.paidAmount, session.discount);
-      }
+    // Void the whole closed bill so revenue + qarza both clear (owner mistake fix)
+    const sid = payment.sessionId;
+    store.payments = store.payments.filter((p) => p.id !== id && p.sessionId !== sid);
+    if (sid) {
+      store.sales = store.sales.filter((s) => s.sessionId !== sid);
+      store.sessions = store.sessions.filter((s) => s.id !== sid);
     }
-    store.payments = store.payments.filter((p) => p.id !== id);
-    log(`${user.name} deleted payment Rs.${payment.amount}`);
+    log(`${user.name} deleted payment Rs.${payment.amount} and cleared related bill/qarza`);
     persist();
     return ok({ ok: true });
   }

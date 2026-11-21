@@ -4,21 +4,24 @@ import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { SelectField } from "@/components/select-field";
+import { FormDialog } from "@/components/form-dialog";
 import { LoadingButton } from "@/components/loading-button";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
+import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 
 type Pending = {
   id: string;
+  customerId?: string | null;
   pendingAmount: number;
   finalAmount: number;
   paidAmount: number;
   paymentStatus?: string;
   endTime?: string | null;
-  customer?: { name: string } | null;
+  customer?: { id?: string; name: string; phone?: string | null } | null;
   table: { name: string };
 };
 
@@ -38,12 +41,18 @@ function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
 export default function QarzaPage() {
   const { t } = useI18n();
   const toast = useToast();
+  const { isAdmin } = useMe();
   const [pending, setPending] = useState<Pending[]>([]);
   const [q, setQ] = useState("");
   const [amount, setAmount] = useState<Record<string, number>>({});
   const [methodById, setMethodById] = useState<Record<string, PaymentMethod>>({});
   const [receivingId, setReceivingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [editFor, setEditFor] = useState<Pending | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -62,8 +71,9 @@ export default function QarzaPage() {
     if (!term) return onlyQarza;
     return onlyQarza.filter((p) => {
       const name = p.customer?.name?.toLowerCase() ?? "";
+      const phone = p.customer?.phone?.toLowerCase() ?? "";
       const table = p.table?.name?.toLowerCase() ?? "";
-      return name.includes(term) || table.includes(term);
+      return name.includes(term) || phone.includes(term) || table.includes(term);
     });
   }, [pending, q]);
 
@@ -101,6 +111,7 @@ export default function QarzaPage() {
           <thead>
             <tr>
               <th>{t.table.customer}</th>
+              <th className="hidden sm:table-cell">{t.customer.phone}</th>
               <th>{t.table.table}</th>
               <th>{t.session.final}</th>
               <th>{t.session.paid}</th>
@@ -113,7 +124,24 @@ export default function QarzaPage() {
           <tbody>
             {filtered.map((p) => (
               <tr key={p.id}>
-                <td>{p.customer?.name ?? "Walk-in"}</td>
+                <td>
+                  <div className="font-medium">{p.customer?.name ?? "Walk-in"}</div>
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      className="text-xs underline mt-1"
+                      style={{ color: "var(--muted)" }}
+                      onClick={() => {
+                        setEditFor(p);
+                        setEditName(p.customer?.name && p.customer.name !== "Walk-in" ? p.customer.name : "");
+                        setEditPhone(p.customer?.phone ?? "");
+                      }}
+                    >
+                      {t.common.edit}
+                    </button>
+                  ) : null}
+                </td>
+                <td className="hidden sm:table-cell">{p.customer?.phone ?? "—"}</td>
                 <td>{p.table.name}</td>
                 <td>{money(p.finalAmount)}</td>
                 <td>{money(p.paidAmount)}</td>
@@ -166,18 +194,87 @@ export default function QarzaPage() {
                     >
                       {t.payment.receive}
                     </LoadingButton>
+                    {isAdmin ? (
+                      <LoadingButton
+                        className="btn-ghost"
+                        loading={deletingId === p.id}
+                        onClick={async () => {
+                          if (!confirm(t.common.confirmDeleteQarza)) return;
+                          setDeletingId(p.id);
+                          try {
+                            await api("/api/sessions", {
+                              method: "POST",
+                              body: JSON.stringify({ action: "voidClosed", sessionId: p.id }),
+                            });
+                            toast(t.common.deleted);
+                            load();
+                          } catch (e) {
+                            toast(e instanceof Error ? e.message : t.common.failed);
+                          } finally {
+                            setDeletingId(null);
+                          }
+                        }}
+                      >
+                        {t.common.delete}
+                      </LoadingButton>
+                    ) : null}
                   </div>
                 </td>
               </tr>
             ))}
             {!loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={8} style={{ color: "var(--muted)" }}>{t.common.noData}</td>
+                <td colSpan={9} style={{ color: "var(--muted)" }}>{t.common.noData}</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      <FormDialog
+        open={!!editFor}
+        title={t.common.edit}
+        onClose={() => setEditFor(null)}
+        footer={
+          <LoadingButton
+            className="btn-gold"
+            loading={savingEdit}
+            onClick={async () => {
+              if (!editFor || !editName.trim()) return;
+              setSavingEdit(true);
+              try {
+                await api("/api/sessions", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    action: "updateCustomer",
+                    sessionId: editFor.id,
+                    customerName: editName.trim(),
+                    customerPhone: editPhone.trim() || null,
+                  }),
+                });
+                toast(t.common.updated);
+                setEditFor(null);
+                load();
+              } catch (e) {
+                toast(e instanceof Error ? e.message : t.common.failed);
+              } finally {
+                setSavingEdit(false);
+              }
+            }}
+          >
+            {t.common.save}
+          </LoadingButton>
+        }
+      >
+        <label className="grid gap-1 text-sm mb-3">
+          {t.customer.name}
+          <input className="input" value={editName} onChange={(e) => setEditName(e.target.value)} />
+        </label>
+        <label className="grid gap-1 text-sm">
+          {t.customer.phone}
+          <input className="input" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} />
+        </label>
+      </FormDialog>
     </AppShell>
   );
 }
