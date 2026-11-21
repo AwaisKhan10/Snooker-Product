@@ -38,21 +38,12 @@ const empty = {
   },
   users: [
     {
-      id: "usr-admin",
+      id: "usr-owner",
       name: "Club Owner",
-      email: "admin@snooker.club",
+      email: "awais.sf10@gmail.com",
       role: "ADMIN",
       active: true,
-      password: "admin123",
-      createdAt: now,
-    },
-    {
-      id: "usr-staff",
-      name: "Staff",
-      email: "staff@snooker.club",
-      role: "STAFF",
-      active: true,
-      password: "staff123",
+      password: "Owner@1234",
       createdAt: now,
     },
   ],
@@ -78,15 +69,11 @@ const db = getFirestore();
 await db.doc("club/store").set(empty);
 const snap = await db.doc("club/store").get();
 const d = snap.data();
-console.log("RESET_OK");
+console.log("OWNER_READY");
 console.log({
+  users: d.users?.map((u) => ({ email: u.email, role: u.role, password: u.password })),
+  tables: d.tables?.length ?? 0,
   customers: d.customers?.length ?? 0,
   sessions: d.sessions?.length ?? 0,
-  payments: d.payments?.length ?? 0,
-  products: d.products?.length ?? 0,
-  expenses: d.expenses?.length ?? 0,
-  logs: d.logs?.length ?? 0,
-  tables: d.tables?.length ?? 0,
-  users: d.users?.map((u) => u.email),
 });
 process.exit(0);

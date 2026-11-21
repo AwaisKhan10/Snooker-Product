@@ -26,11 +26,11 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Login failed");
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : t.login.error);
       router.push("/");
       router.refresh();
-    } catch {
-      setError(t.login.error);
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : t.login.error);
     } finally {
       setLoading(false);
     }

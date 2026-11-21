@@ -13,7 +13,9 @@ export const AUTH_COOKIE = "sc_session";
 
 function secret() {
   const s = process.env.AUTH_SECRET;
-  if (!s) throw new Error("AUTH_SECRET is not set");
+  if (!s) {
+    throw new Error("Server misconfigured: AUTH_SECRET is missing on Vercel");
+  }
   return new TextEncoder().encode(s);
 }
 

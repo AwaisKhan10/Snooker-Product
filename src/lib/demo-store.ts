@@ -118,11 +118,10 @@ function iso(d: Date) {
 }
 
 const USERS: DemoUser[] = [
-  { id: "usr-admin", name: "Club Owner", email: "admin@snooker.club", role: "ADMIN" },
-  { id: "usr-staff", name: "Ahmed Cashier", email: "staff@snooker.club", role: "STAFF" },
+  { id: "usr-owner", name: "Club Owner", email: "awais.sf10@gmail.com", role: "ADMIN" },
 ];
 
-/** Empty club — only login accounts + 4 available tables. No fake history. */
+/** Empty club — only the owner account + 4 available tables. */
 function seed(): Store {
   const now = iso(new Date());
   return {
@@ -138,21 +137,12 @@ function seed(): Store {
     },
     users: [
       {
-        id: "usr-admin",
+        id: "usr-owner",
         name: "Club Owner",
-        email: "admin@snooker.club",
+        email: "awais.sf10@gmail.com",
         role: "ADMIN",
         active: true,
-        password: "admin123",
-        createdAt: now,
-      },
-      {
-        id: "usr-staff",
-        name: "Staff",
-        email: "staff@snooker.club",
-        role: "STAFF",
-        active: true,
-        password: "staff123",
+        password: "Owner@1234",
         createdAt: now,
       },
     ],
