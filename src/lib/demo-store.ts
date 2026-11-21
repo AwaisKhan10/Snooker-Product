@@ -645,13 +645,20 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
   if (tableMatch && method === "PATCH") {
     const table = store.tables.find((t) => t.id === tableMatch[1]);
     if (!table) return fail("Not found");
+    const nextRate = body.hourlyRate != null ? Number(body.hourlyRate) : table.hourlyRate;
     Object.assign(table, {
       name: body.name ?? table.name,
       type: body.type ?? table.type,
-      hourlyRate: body.hourlyRate != null ? Number(body.hourlyRate) : table.hourlyRate,
+      hourlyRate: nextRate,
       status: body.status ?? table.status,
       notes: body.notes ?? table.notes,
     });
+    // Keep live sessions on this table in sync (no need to stop/restart)
+    if (body.hourlyRate != null) {
+      for (const s of store.sessions) {
+        if (s.tableId === table.id && isOpenSession(s)) s.hourlyRate = nextRate;
+      }
+    }
     persist();
     return ok({ table });
   }
