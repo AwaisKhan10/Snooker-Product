@@ -53,6 +53,7 @@ export default function PaymentsPage() {
   const [methodById, setMethodById] = useState<Record<string, PaymentMethod>>({});
   const [filterMethod, setFilterMethod] = useState("");
   const [receivingId, setReceivingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function load() {
     const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
@@ -195,6 +196,7 @@ export default function PaymentsPage() {
               <th>{t.expense.amount}</th>
               <th>{t.payment.method}</th>
               <th>Staff</th>
+              {isAdmin ? <th></th> : null}
             </tr>
           </thead>
           <tbody>
@@ -206,6 +208,29 @@ export default function PaymentsPage() {
                 <td>{money(p.amount)}</td>
                 <td>{methodLabel(t, p.method)}</td>
                 <td>{p.user.name}</td>
+                {isAdmin ? (
+                  <td>
+                    <LoadingButton
+                      className="btn-ghost"
+                      loading={deletingId === p.id}
+                      onClick={async () => {
+                        if (!confirm(t.common.confirmDelete)) return;
+                        setDeletingId(p.id);
+                        try {
+                          await api(`/api/payments/${p.id}`, { method: "DELETE" });
+                          toast(t.common.deleted);
+                          load();
+                        } catch (e) {
+                          toast(e instanceof Error ? e.message : t.common.failed);
+                        } finally {
+                          setDeletingId(null);
+                        }
+                      }}
+                    >
+                      {t.common.delete}
+                    </LoadingButton>
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>

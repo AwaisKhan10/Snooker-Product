@@ -1019,6 +1019,25 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ ok: true });
   }
+  const paymentMatch = path.match(/^\/api\/payments\/([^/]+)$/);
+  if (paymentMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Owner only");
+    const id = paymentMatch[1];
+    const payment = store.payments.find((p) => p.id === id);
+    if (!payment) return fail("Payment not found");
+    if (payment.sessionId) {
+      const session = store.sessions.find((s) => s.id === payment.sessionId);
+      if (session) {
+        session.paidAmount = roundMoney(Math.max(0, session.paidAmount - payment.amount));
+        session.pendingAmount = roundMoney(Math.max(0, session.finalAmount - session.paidAmount));
+        session.paymentStatus = derivePaymentStatus(session.finalAmount, session.paidAmount, session.discount);
+      }
+    }
+    store.payments = store.payments.filter((p) => p.id !== id);
+    log(`${user.name} deleted payment Rs.${payment.amount}`);
+    persist();
+    return ok({ ok: true });
+  }
   if (path === "/api/expenses" && method === "GET") {
     return ok({
       expenses: store.expenses
