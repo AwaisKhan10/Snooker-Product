@@ -117,196 +117,61 @@ function iso(d: Date) {
   return d.toISOString();
 }
 
-function shift(days: number, hour: number, minute = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  d.setHours(hour, minute, 0, 0);
-  return d;
-}
-
-function bill(minutes: number, rate: number) {
-  return roundMoney((minutes * rate) / 60);
-}
-
 const USERS: DemoUser[] = [
   { id: "usr-admin", name: "Club Owner", email: "admin@snooker.club", role: "ADMIN" },
   { id: "usr-staff", name: "Ahmed Cashier", email: "staff@snooker.club", role: "STAFF" },
 ];
 
+/** Empty club — only login accounts + 4 available tables. No fake history. */
 function seed(): Store {
-  const customers: Customer[] = [
-    ["Ali Khan", "03001230001"],
-    ["Hamza Sheikh", "03001230002"],
-    ["Usman Ali", "03001230003"],
-    ["Bilal Ahmed", "03001230004"],
-    ["Sara Malik", "03001230005"],
-    ["Zain Raza", "03001230006"],
-    ["Omar Farooq", "03001230007"],
-    ["Hassan Iqbal", "03001230008"],
-  ].map(([name, phone], i) => ({
-    id: `cus-${i + 1}`,
-    name,
-    phone,
-    notes: null,
-    createdAt: iso(shift(25 - i, 11)),
-  }));
-
-  const rates = [600, 700, 600, 650];
-  const tables: Table[] = [1, 2, 3, 4].map((n, i) => ({
-    id: `tbl-${n}`,
-    name: `Table ${n}`,
-    type: n <= 2 ? "Premium" : "Standard",
-    hourlyRate: rates[i],
-    status: "AVAILABLE",
-    notes: null,
-    sortOrder: n,
-  }));
-
-  const products: Product[] = [
-    ["prd-1", "Pepsi", 150, "Drinks", 80],
-    ["prd-2", "Water", 80, "Drinks", 120],
-    ["prd-3", "Tea", 150, "Drinks", 50],
-    ["prd-4", "Coffee", 200, "Drinks", 40],
-    ["prd-5", "Chips", 100, "Snacks", 60],
-  ].map(([id, name, price, category, stock]) => ({
-    id: String(id),
-    name: String(name),
-    price: Number(price),
-    category: String(category),
-    stock: Number(stock),
-  }));
-
-  const sessions: Session[] = [];
-  const payments: Payment[] = [];
-  const sales: Sale[] = [];
-  let sid = 1;
-
-  for (let day = 20; day >= 0; day--) {
-    const count = day === 0 ? 5 : 3 + (day % 3);
-    for (let i = 0; i < count; i++) {
-      const table = tables[i % tables.length];
-      const customer = customers[(day + i) % customers.length];
-      const minutes = 45 + ((day + i) * 13) % 80;
-      const start = shift(day, 14 + (i * 2) % 7, (i * 11) % 50);
-      const end = new Date(start.getTime() + minutes * 60_000);
-      const automaticAmount = bill(minutes, table.hourlyRate);
-      const discount = i === 1 && day % 4 === 0 ? 100 : 0;
-      const extras = i % 3 === 0 ? products[i % products.length].price : 0;
-      const finalAmount = automaticAmount - discount + extras;
-      const paidKind = i % 7 === 0 ? "none" : i % 5 === 0 ? "partial" : "full";
-      const paidAmount = paidKind === "none" ? 0 : paidKind === "partial" ? roundMoney(finalAmount / 2) : finalAmount;
-      const pendingAmount = Math.max(0, finalAmount - paidAmount);
-      const id = `ses-${sid++}`;
-      sessions.push({
-        id,
-        customerId: customer.id,
-        tableId: table.id,
-        startTime: iso(start),
-        endTime: iso(end),
-        durationMs: minutes * 60_000,
-        hourlyRate: table.hourlyRate,
-        automaticAmount,
-        discount,
-        manualAdjustment: 0,
-        finalAmount,
-        paidAmount,
-        pendingAmount,
-        paymentStatus: derivePaymentStatus(finalAmount, paidAmount, discount),
-        status: "CLOSED",
-        pausedAt: null,
-        pausedMs: 0,
-        notes: null,
-      });
-      if (extras) {
-        const product = products[i % products.length];
-        sales.push({
-          id: `sale-${id}`,
-          productId: product.id,
-          sessionId: id,
-          quantity: 1,
-          unitPrice: product.price,
-          total: product.price,
-          product: { name: product.name },
-        });
-      }
-      if (paidAmount > 0) {
-        payments.push({
-          id: `pay-${id}`,
-          sessionId: id,
-          customerId: customer.id,
-          userId: i % 2 === 0 ? "usr-admin" : "usr-staff",
-          amount: paidAmount,
-          method: "CASH",
-          createdAt: iso(end),
-        });
-      }
-    }
-  }
-
-  const activeSpecs = [
-    { tableId: "tbl-1", customerId: "cus-1", minutesAgo: 47 },
-    { tableId: "tbl-3", customerId: "cus-4", minutesAgo: 22 },
-  ];
-  for (const spec of activeSpecs) {
-    const table = tables.find((t) => t.id === spec.tableId)!;
-    table.status = "PLAYING";
-    const start = new Date(Date.now() - spec.minutesAgo * 60_000);
-    sessions.push({
-      id: `ses-${sid++}`,
-      customerId: spec.customerId,
-      tableId: table.id,
-      startTime: iso(start),
-      endTime: null,
-      durationMs: 0,
-      hourlyRate: table.hourlyRate,
-      automaticAmount: 0,
-      discount: 0,
-      manualAdjustment: 0,
-      finalAmount: 0,
-      paidAmount: 0,
-      pendingAmount: 0,
-      paymentStatus: "UNPAID",
-      status: "ACTIVE",
-      pausedAt: null,
-      pausedMs: 0,
-      notes: null,
-    });
-  }
-
-  const expenses: Expense[] = [
-    { id: "exp-1", category: "RENT", amount: 45000, note: "September rent", date: iso(shift(12, 10)), userId: "usr-admin" },
-    { id: "exp-2", category: "ELECTRICITY", amount: 18600, note: "WAPDA bill", date: iso(shift(6, 16)), userId: "usr-admin" },
-    { id: "exp-3", category: "TEA_DRINKS", amount: 3200, note: "Stock refill", date: iso(shift(1, 13)), userId: "usr-staff" },
-    { id: "exp-4", category: "MAINTENANCE", amount: 1500, note: "Cue tips", date: iso(shift(0, 11)), userId: "usr-admin" },
-  ];
-
+  const now = iso(new Date());
   return {
     settings: {
-      clubName: "Cue Masters Snooker Club",
-      address: "Main Boulevard, Lahore",
-      phone: "0300-1234567",
+      clubName: "Peshawar Snooker Lounge",
+      address: "Peshawar",
+      phone: "",
       currency: "Rs.",
-      defaultHourlyRate: 600,
+      defaultHourlyRate: 500,
       taxPercent: 0,
       billingMethod: "PER_MINUTE",
-      receiptFooter: "Thank you for playing at Cue Masters. Come again!",
+      receiptFooter: "Thank you for playing. Come again!",
     },
     users: [
-      { id: "usr-admin", name: "Club Owner", email: "admin@snooker.club", role: "ADMIN", active: true, password: "admin123", createdAt: iso(shift(40, 9)) },
-      { id: "usr-staff", name: "Ahmed Cashier", email: "staff@snooker.club", role: "STAFF", active: true, password: "staff123", createdAt: iso(shift(30, 9)) },
+      {
+        id: "usr-admin",
+        name: "Club Owner",
+        email: "admin@snooker.club",
+        role: "ADMIN",
+        active: true,
+        password: "admin123",
+        createdAt: now,
+      },
+      {
+        id: "usr-staff",
+        name: "Staff",
+        email: "staff@snooker.club",
+        role: "STAFF",
+        active: true,
+        password: "staff123",
+        createdAt: now,
+      },
     ],
-    customers,
-    tables,
-    products,
-    sessions,
-    sales,
-    payments,
-    expenses,
-    logs: [
-      { id: "log-1", userId: "usr-admin", details: "Club Owner signed in", createdAt: iso(shift(0, 12, 5)) },
-      { id: "log-2", userId: "usr-staff", details: "Ahmed Cashier started Table 1", createdAt: iso(new Date(Date.now() - 47 * 60_000)) },
-      { id: "log-3", userId: "usr-staff", details: "Ahmed Cashier started Table 3", createdAt: iso(new Date(Date.now() - 22 * 60_000)) },
-    ],
+    customers: [],
+    tables: [1, 2, 3, 4].map((n) => ({
+      id: `tbl-${n}`,
+      name: `Table ${n}`,
+      type: "Standard",
+      hourlyRate: 500,
+      status: "AVAILABLE",
+      notes: null,
+      sortOrder: n,
+    })),
+    products: [],
+    sessions: [],
+    sales: [],
+    payments: [],
+    expenses: [],
+    logs: [],
   };
 }
 

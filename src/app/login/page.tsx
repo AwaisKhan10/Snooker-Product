@@ -59,7 +59,7 @@ export default function LoginPage() {
             Timers are calculated from database start timestamps — refresh-safe, per-minute accurate.
           </p>
         </div>
-        <div className="text-sm opacity-80">Cue Masters · Lahore</div>
+        <div className="text-sm opacity-80">Peshawar Snooker Lounge</div>
       </section>
       <section className="grid place-items-center p-4 sm:p-6">
         <form onSubmit={onSubmit} className="w-full max-w-md kpi">

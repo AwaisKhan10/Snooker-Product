@@ -13,20 +13,7 @@ type ClubStore = ReturnType<typeof snapshotDemoStore>;
 
 function freshClub(): ClubStore {
   hydrateDemoStore(null);
-  const store = snapshotDemoStore();
-  store.settings.clubName = "Peshawar Snooker Lounge";
-  store.settings.address = "Peshawar";
-  store.sessions = [];
-  store.sales = [];
-  store.payments = [];
-  store.expenses = [];
-  store.logs = [];
-  store.customers = [];
-  for (const table of store.tables) table.status = "AVAILABLE";
-  for (const u of store.users) {
-    if (!u.password) u.password = u.role === "ADMIN" ? "admin123" : "staff123";
-  }
-  return store;
+  return snapshotDemoStore();
 }
 
 let writeChain: Promise<void> = Promise.resolve();
@@ -43,6 +30,13 @@ async function loadStore(): Promise<ClubStore> {
 
 async function saveStore(store: ClubStore) {
   await adminDb().doc(DOC).set(JSON.parse(JSON.stringify(store)));
+}
+
+/** Wipe transactional data and reset to empty club (keeps login users + tables). */
+export async function resetClubToEmpty() {
+  const empty = freshClub();
+  await saveStore(empty);
+  return empty;
 }
 
 /** Serialize Firestore reads/writes so concurrent requests don't clobber data. */

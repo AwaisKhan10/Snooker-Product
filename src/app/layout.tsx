@@ -21,8 +21,8 @@ const urdu = Noto_Nastaliq_Urdu({
 });
 
 export const metadata: Metadata = {
-  title: "Cue Masters Snooker Club",
-  description: "Complete snooker club management system",
+  title: "Peshawar Snooker Lounge",
+  description: "Snooker club management system",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
