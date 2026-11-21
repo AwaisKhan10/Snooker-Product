@@ -20,6 +20,7 @@ import {
   LogOut,
   Shield,
   ScrollText,
+  Trash2,
   Menu,
   X,
 } from "lucide-react";
@@ -48,6 +49,7 @@ const links = [
   { href: "/reports?preset=month", key: "monthly", icon: BarChart3, admin: true, indent: true },
   { href: "/staff", key: "staff", icon: Shield, admin: true },
   { href: "/activity", key: "activity", icon: ScrollText, admin: true },
+  { href: "/deleted-history", key: "deletedHistory", icon: Trash2, admin: true },
   { href: "/settings", key: "settings", icon: Settings, admin: true },
 ] as const;
 

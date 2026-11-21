@@ -117,6 +117,18 @@ type Staff = {
   password?: string;
 };
 type Log = { id: string; userId: string | null; details: string; createdAt: string };
+type DeletedKind = "BILL" | "PAYMENT_UNDO" | "PAYMENT_EDIT" | "EXPENSE";
+type DeletedRecord = {
+  id: string;
+  kind: DeletedKind;
+  title: string;
+  summary: string;
+  amount: number;
+  deletedAt: string;
+  deletedByUserId: string | null;
+  restoredAt: string | null;
+  payload: Record<string, unknown>;
+};
 type Settings = {
   clubName: string;
   address: string;
@@ -139,6 +151,7 @@ type Store = {
   payments: Payment[];
   expenses: Expense[];
   logs: Log[];
+  deletedHistory: DeletedRecord[];
 };
 
 function nid(prefix: string) {
@@ -194,6 +207,7 @@ function seed(): Store {
     payments: [],
     expenses: [],
     logs: [],
+    deletedHistory: [],
   };
 }
 
@@ -201,6 +215,7 @@ let memory: Store | null = null;
 let requestUser: DemoUser | null = null;
 
 function normalizeStore(store: Store): Store {
+  if (!Array.isArray(store.deletedHistory)) store.deletedHistory = [];
   for (const s of store.sessions) {
     if (typeof s.pausedMs !== "number") s.pausedMs = 0;
     if (s.pausedAt === undefined) s.pausedAt = null;
@@ -328,6 +343,49 @@ function log(details: string) {
     userId: user.id,
     details,
     createdAt: iso(new Date()),
+  });
+}
+
+function pushDeleted(record: Omit<DeletedRecord, "id" | "deletedAt" | "restoredAt" | "deletedByUserId"> & {
+  deletedByUserId?: string | null;
+}) {
+  const store = load();
+  const user = currentUser();
+  store.deletedHistory.unshift({
+    id: nid("del"),
+    deletedAt: iso(new Date()),
+    restoredAt: null,
+    deletedByUserId: record.deletedByUserId ?? user.id,
+    kind: record.kind,
+    title: record.title,
+    summary: record.summary,
+    amount: record.amount,
+    payload: structuredClone(record.payload),
+  });
+  if (store.deletedHistory.length > 400) {
+    store.deletedHistory = store.deletedHistory.slice(0, 400);
+  }
+}
+
+function archiveBillDeletion(sessionId: string, reason: string) {
+  const store = load();
+  const session = store.sessions.find((s) => s.id === sessionId);
+  if (!session) return;
+  const payments = store.payments.filter((p) => p.sessionId === sessionId);
+  const sales = sessionSales(sessionId);
+  const customer = customerById(session.customerId);
+  const table = tableById(session.tableId);
+  pushDeleted({
+    kind: "BILL",
+    title: `${customer?.name ?? "Walk-in"} · ${table?.name ?? "Table"}`,
+    summary: reason,
+    amount: session.paidAmount || session.finalAmount || 0,
+    payload: {
+      session: structuredClone(session),
+      payments: structuredClone(payments),
+      sales: structuredClone(sales),
+      customer: customer ? structuredClone(customer) : null,
+    },
   });
 }
 
@@ -1183,6 +1241,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       const session = store.sessions.find((s) => s.id === body.sessionId);
       if (!session || session.status !== "CLOSED") return fail("Closed session not found");
       const sid = session.id;
+      archiveBillDeletion(sid, `Voided bill / qarza on ${tableById(session.tableId)?.name ?? "table"}`);
       store.payments = store.payments.filter((p) => p.sessionId !== sid);
       store.sales = store.sales.filter((s) => s.sessionId !== sid);
       store.sessions = store.sessions.filter((s) => s.id !== sid);
@@ -1391,10 +1450,32 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     const payment = store.payments.find((p) => p.id === paymentMatch[1]);
     if (!payment) return fail("Payment not found");
 
-    // Undo mistaken receive → remove payment, put amount back to Qarza pending
+    // Undo mistaken receive → remove payment, put amount back to pending
     if (body.action === "undo") {
       const amount = payment.amount;
       const sid = payment.sessionId;
+      const sessionSnap = sid ? store.sessions.find((s) => s.id === sid) : null;
+      pushDeleted({
+        kind: "PAYMENT_UNDO",
+        title: `${customerById(payment.customerId)?.name ?? "Walk-in"} · undo payment`,
+        summary: `Payment Rs.${amount} undone → pending`,
+        amount,
+        payload: {
+          payment: structuredClone(payment),
+          sessionBefore: sessionSnap
+            ? {
+                id: sessionSnap.id,
+                paidAmount: sessionSnap.paidAmount,
+                pendingAmount: sessionSnap.pendingAmount,
+                paymentStatus: sessionSnap.paymentStatus,
+                debtBucket: sessionSnap.debtBucket,
+                discount: sessionSnap.discount,
+                discountReason: sessionSnap.discountReason,
+                finalAmount: sessionSnap.finalAmount,
+              }
+            : null,
+        },
+      });
       store.payments = store.payments.filter((p) => p.id !== payment.id);
       if (sid) {
         const session = store.sessions.find((s) => s.id === sid);
@@ -1415,6 +1496,26 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     }
 
     const oldAmount = payment.amount;
+    const oldMethod = payment.method;
+    const sessionBeforeEdit = payment.sessionId
+      ? store.sessions.find((s) => s.id === payment.sessionId)
+      : null;
+    const beforeSnap = {
+      amount: oldAmount,
+      method: oldMethod,
+      session: sessionBeforeEdit
+        ? {
+            id: sessionBeforeEdit.id,
+            paidAmount: sessionBeforeEdit.paidAmount,
+            pendingAmount: sessionBeforeEdit.pendingAmount,
+            paymentStatus: sessionBeforeEdit.paymentStatus,
+            debtBucket: sessionBeforeEdit.debtBucket,
+            discount: sessionBeforeEdit.discount,
+            discountReason: sessionBeforeEdit.discountReason,
+            finalAmount: sessionBeforeEdit.finalAmount,
+          }
+        : null,
+    };
     const nextAmount =
       body.amount != null ? roundMoney(Number(body.amount)) : oldAmount;
     if (!Number.isFinite(nextAmount) || nextAmount < 0) return fail("Invalid amount");
@@ -1457,6 +1558,20 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         );
       }
     }
+    pushDeleted({
+      kind: "PAYMENT_EDIT",
+      title: `${customerById(payment.customerId)?.name ?? "Walk-in"} · edit payment`,
+      summary: `Edited payment Rs.${oldAmount} → Rs.${nextAmount}`,
+      amount: nextAmount,
+      payload: {
+        paymentId: payment.id,
+        before: beforeSnap,
+        after: {
+          amount: payment.amount,
+          method: payment.method,
+        },
+      },
+    });
     log(`${user.name} edited payment Rs.${oldAmount} → Rs.${nextAmount}`);
     persist();
     return ok({ payment });
@@ -1468,6 +1583,17 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (!payment) return fail("Payment not found");
     // Void the whole closed bill so revenue + qarza both clear (owner mistake fix)
     const sid = payment.sessionId;
+    if (sid) {
+      archiveBillDeletion(sid, `Deleted payment Rs.${payment.amount} and related bill`);
+    } else {
+      pushDeleted({
+        kind: "BILL",
+        title: `${customerById(payment.customerId)?.name ?? "Walk-in"} · payment`,
+        summary: `Deleted payment Rs.${payment.amount}`,
+        amount: payment.amount,
+        payload: { payments: [structuredClone(payment)], session: null, sales: [] },
+      });
+    }
     store.payments = store.payments.filter((p) => p.id !== id && p.sessionId !== sid);
     if (sid) {
       store.sales = store.sales.filter((s) => s.sessionId !== sid);
@@ -1502,6 +1628,16 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
   const expenseMatch = path.match(/^\/api\/expenses\/([^/]+)$/);
   if (expenseMatch && method === "DELETE") {
     if (user.role !== "ADMIN") return fail("Admin only");
+    const expense = store.expenses.find((e) => e.id === expenseMatch[1]);
+    if (expense) {
+      pushDeleted({
+        kind: "EXPENSE",
+        title: `${expense.category} expense`,
+        summary: expense.note || `Expense Rs.${expense.amount}`,
+        amount: expense.amount,
+        payload: { expense: structuredClone(expense) },
+      });
+    }
     store.expenses = store.expenses.filter((e) => e.id !== expenseMatch[1]);
     log(`${user.name} deleted an expense`);
     persist();
@@ -1565,6 +1701,116 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({
       logs: store.logs.map((l) => ({ ...l, user: userById(l.userId) })),
     });
+  }
+  if (path === "/api/deleted-history" && method === "GET") {
+    if (user.role !== "ADMIN") return fail("Owner only");
+    return ok({
+      records: store.deletedHistory
+        .slice()
+        .sort((a, b) => +new Date(b.deletedAt) - +new Date(a.deletedAt))
+        .map((r) => ({
+          ...r,
+          deletedBy: userById(r.deletedByUserId),
+        })),
+    });
+  }
+  if (path === "/api/deleted-history" && method === "POST") {
+    if (user.role !== "ADMIN") return fail("Owner only");
+    if (body.action !== "restore") return fail("Unknown action");
+    const record = store.deletedHistory.find((r) => r.id === body.id);
+    if (!record) return fail("Record not found");
+    if (record.restoredAt) return fail("Already restored");
+
+    if (record.kind === "BILL") {
+      const session = record.payload.session as Session | null;
+      const payments = (record.payload.payments as Payment[] | undefined) ?? [];
+      const sales = (record.payload.sales as Sale[] | undefined) ?? [];
+      const customer = record.payload.customer as Customer | null;
+      if (customer && !store.customers.some((c) => c.id === customer.id)) {
+        store.customers.push(structuredClone(customer));
+      }
+      if (session) {
+        if (store.sessions.some((s) => s.id === session.id)) return fail("Bill already exists");
+        store.sessions.push(structuredClone(session));
+      }
+      for (const sale of sales) {
+        if (!store.sales.some((s) => s.id === sale.id)) store.sales.push(structuredClone(sale));
+      }
+      for (const pay of payments) {
+        if (!store.payments.some((p) => p.id === pay.id)) store.payments.unshift(structuredClone(pay));
+      }
+    } else if (record.kind === "PAYMENT_UNDO") {
+      const payment = record.payload.payment as Payment;
+      const sessionBefore = record.payload.sessionBefore as {
+        id: string;
+        paidAmount: number;
+        pendingAmount: number;
+        paymentStatus: string;
+        debtBucket: DebtBucket;
+        discount: number;
+        discountReason: string | null;
+        finalAmount: number;
+      } | null;
+      if (!payment) return fail("Missing payment snapshot");
+      if (store.payments.some((p) => p.id === payment.id)) return fail("Payment already exists");
+      store.payments.unshift(structuredClone(payment));
+      if (sessionBefore) {
+        const session = store.sessions.find((s) => s.id === sessionBefore.id);
+        if (session) {
+          session.paidAmount = sessionBefore.paidAmount;
+          session.pendingAmount = sessionBefore.pendingAmount;
+          session.paymentStatus = sessionBefore.paymentStatus;
+          session.debtBucket = sessionBefore.debtBucket;
+          session.discount = sessionBefore.discount;
+          session.discountReason = sessionBefore.discountReason;
+          session.finalAmount = sessionBefore.finalAmount;
+        }
+      }
+    } else if (record.kind === "PAYMENT_EDIT") {
+      const paymentId = String(record.payload.paymentId || "");
+      const before = record.payload.before as {
+        amount: number;
+        method: string;
+        session: {
+          id: string;
+          paidAmount: number;
+          pendingAmount: number;
+          paymentStatus: string;
+          debtBucket: DebtBucket;
+          discount: number;
+          discountReason: string | null;
+          finalAmount: number;
+        } | null;
+      };
+      const payment = store.payments.find((p) => p.id === paymentId);
+      if (!payment) return fail("Payment not found — cannot undo edit");
+      payment.amount = before.amount;
+      payment.method = before.method;
+      if (before.session) {
+        const session = store.sessions.find((s) => s.id === before.session!.id);
+        if (session) {
+          session.paidAmount = before.session.paidAmount;
+          session.pendingAmount = before.session.pendingAmount;
+          session.paymentStatus = before.session.paymentStatus;
+          session.debtBucket = before.session.debtBucket;
+          session.discount = before.session.discount;
+          session.discountReason = before.session.discountReason;
+          session.finalAmount = before.session.finalAmount;
+        }
+      }
+    } else if (record.kind === "EXPENSE") {
+      const expense = record.payload.expense as Expense;
+      if (!expense) return fail("Missing expense");
+      if (store.expenses.some((e) => e.id === expense.id)) return fail("Expense already exists");
+      store.expenses.unshift(structuredClone(expense));
+    } else {
+      return fail("Unsupported record type");
+    }
+
+    record.restoredAt = iso(new Date());
+    log(`${user.name} restored deleted history: ${record.title}`);
+    persist();
+    return ok({ ok: true, record });
   }
   if (path === "/api/reports" && method === "GET") {
     return ok(report((q.get("preset") || "today") as DatePreset));
