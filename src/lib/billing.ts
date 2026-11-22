@@ -44,6 +44,7 @@ export function calculateBillFromDuration(
   const safeMs = Math.max(0, durationMs);
   const durationMinutes = safeMs / 60_000;
   const billed = billedMinutes(durationMinutes, method);
+  // Round only at the end so fractional minutes (seconds) map back to the typed amount
   const automaticAmount = roundMoney((billed * hourlyRate) / 60);
   return { durationMs: safeMs, durationMinutes, billedMinutes: billed, automaticAmount };
 }
@@ -65,7 +66,7 @@ export function calculateBill(
   return calculateBillFromDuration(durationMs, hourlyRate, method);
 }
 
-/** Inverse: amount → play duration (ms) for the table rate / billing method. */
+/** Inverse: amount → play duration (ms). Exact seconds so Rs.470 stays Rs.470. */
 export function durationMsFromAmount(
   amount: number,
   hourlyRate: number,
@@ -74,24 +75,32 @@ export function durationMsFromAmount(
   if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(hourlyRate) || hourlyRate <= 0) {
     return 0;
   }
-  const exactMinutes = (amount * 60) / hourlyRate;
-  let minutes: number;
+  const exactMs = (amount / hourlyRate) * 3_600_000;
   switch (method) {
-    case "PER_15":
-      minutes = Math.max(15, Math.round(exactMinutes / 15) * 15);
-      break;
-    case "PER_30":
-      minutes = Math.max(30, Math.round(exactMinutes / 30) * 30);
-      break;
-    case "PER_HOUR":
-      minutes = Math.max(60, Math.round(exactMinutes / 60) * 60);
-      break;
+    case "PER_15": {
+      const blocks = Math.max(1, Math.round(exactMs / (15 * 60_000)));
+      return blocks * 15 * 60_000;
+    }
+    case "PER_30": {
+      const blocks = Math.max(1, Math.round(exactMs / (30 * 60_000)));
+      return blocks * 30 * 60_000;
+    }
+    case "PER_HOUR": {
+      const blocks = Math.max(1, Math.round(exactMs / 3_600_000));
+      return blocks * 3_600_000;
+    }
     case "PER_MINUTE":
     default:
-      minutes = Math.max(1, Math.round(exactMinutes));
-      break;
+      // Keep millisecond precision — do not snap to whole minutes
+      return Math.max(0, Math.round(exactMs));
   }
-  return Math.round(minutes * 60_000);
+}
+
+/** Minutes with second precision for UI (e.g. 56.4). */
+export function minutesFromMs(ms: number, digits = 2): number {
+  if (!Number.isFinite(ms) || ms <= 0) return 0;
+  const factor = 10 ** digits;
+  return Math.round((ms / 60_000) * factor) / factor;
 }
 
 export function applyAdjustments(

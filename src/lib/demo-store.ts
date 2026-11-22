@@ -74,6 +74,26 @@ function resolveDebtBucket(pendingAmount: number, requested?: unknown): DebtBuck
   return raw === "QARZA" ? "QARZA" : "PENDING";
 }
 
+/** Close / pending needs a real name or phone so debt can be tracked. */
+function resolveCloseContact(
+  body: { customerName?: unknown; customerPhone?: unknown; customerId?: unknown },
+  customerId?: string | null,
+) {
+  const id = customerId ?? (body.customerId ? String(body.customerId) : null);
+  const existing = id ? customerById(id) : null;
+  const rawName = String(body.customerName ?? "").trim();
+  const rawPhone = String(body.customerPhone ?? "").trim();
+  const existingName =
+    existing?.name && existing.name !== "Walk-in" ? existing.name : "";
+  const name = rawName && rawName !== "Walk-in" ? rawName : existingName;
+  const phone = rawPhone || existing?.phone || "";
+  return { name, phone };
+}
+
+function hasCustomerContact(name: string, phone: string) {
+  return Boolean(name.trim() || phone.trim());
+}
+
 function isOutstanding(s: Session) {
   return (
     s.status === "CLOSED" &&
@@ -117,7 +137,7 @@ type Staff = {
   password?: string;
 };
 type Log = { id: string; userId: string | null; details: string; createdAt: string };
-type DeletedKind = "BILL" | "PAYMENT_UNDO" | "PAYMENT_EDIT" | "EXPENSE";
+type DeletedKind = "BILL" | "PAYMENT_UNDO" | "PAYMENT_EDIT" | "EXPENSE" | "TABLE";
 type DeletedRecord = {
   id: string;
   kind: DeletedKind;
@@ -237,8 +257,12 @@ function normalizeStore(store: Store): Store {
   }
   for (const table of store.tables) {
     const open = store.sessions.some((s) => s.tableId === table.id && (s.status === "ACTIVE" || s.status === "PAUSED"));
-    if (!open && table.status === "PLAYING") table.status = "AVAILABLE";
-    if (open && table.status !== "PLAYING") table.status = "PLAYING";
+    if (open) {
+      table.status = "PLAYING";
+    } else if (table.status === "PLAYING") {
+      // Keep MAINTENANCE / RETIRED; only clear stale PLAYING
+      table.status = "AVAILABLE";
+    }
   }
   return store;
 }
@@ -274,6 +298,19 @@ function sessionRevenueSplit(session: Session) {
 /** Server/Firestore: inject store for this request. Pass null to force a fresh seed. */
 export function hydrateDemoStore(store: Store | null) {
   memory = store ? normalizeStore(structuredClone(store)) : seed();
+  // Keep a browser copy so floor ops can continue when Wi‑Fi drops
+  if (typeof window !== "undefined") persist();
+}
+
+/** True when a local club database is already cached in this browser. */
+export function hasLocalClubCache(): boolean {
+  if (typeof window === "undefined") return false;
+  if (memory) return true;
+  try {
+    return Boolean(localStorage.getItem(STORE_KEY));
+  } catch {
+    return false;
+  }
 }
 
 export function snapshotDemoStore(): Store {
@@ -389,6 +426,20 @@ function archiveBillDeletion(sessionId: string, reason: string) {
   });
 }
 
+function tableOrRemoved(tableId: string): Table {
+  return (
+    tableById(tableId) ?? {
+      id: tableId,
+      name: "Removed table",
+      type: "Standard",
+      hourlyRate: 0,
+      status: "RETIRED",
+      notes: null,
+      sortOrder: 999,
+    }
+  );
+}
+
 function decorateSession(s: Session) {
   const settings = load().settings;
   const sales = sessionSales(s.id);
@@ -396,7 +447,7 @@ function decorateSession(s: Session) {
     return {
       ...s,
       customer: customerById(s.customerId),
-      table: tableById(s.tableId),
+      table: tableOrRemoved(s.tableId),
       sales,
     };
   }
@@ -416,7 +467,7 @@ function decorateSession(s: Session) {
     automaticAmount: calc.automaticAmount,
     finalAmount: calc.automaticAmount + extras,
     customer: customerById(s.customerId),
-    table: tableById(s.tableId),
+    table: tableOrRemoved(s.tableId),
     sales,
   };
 }
@@ -576,6 +627,7 @@ function dashboard(preset: DatePreset = "today") {
     kpis: {
       totalTables: tables.length,
       available: tables.filter((t) => t.status === "AVAILABLE").length,
+      maintenance: tables.filter((t) => t.status === "MAINTENANCE").length,
       playing: tableRows.filter((t) => t.status === "PLAYING").length,
       todaySessions: todaySessions.length,
       todayCustomers: new Set(todaySessions.map((s) => s.customerId).filter(Boolean)).size,
@@ -842,15 +894,24 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
   }
   const tableMatch = path.match(/^\/api\/tables\/([^/]+)$/);
   if (tableMatch && method === "PATCH") {
+    if (user.role !== "ADMIN") return fail("Owner only");
     const table = store.tables.find((t) => t.id === tableMatch[1]);
     if (!table) return fail("Not found");
+    const hasOpen = store.sessions.some((s) => s.tableId === table.id && isOpenSession(s));
+    const nextStatus = body.status != null ? String(body.status) : table.status;
+    if (hasOpen && (nextStatus === "MAINTENANCE" || nextStatus === "AVAILABLE")) {
+      // Keep PLAYING while a live session is running
+      if (nextStatus === "MAINTENANCE") {
+        return fail("Stop the live session before setting Maintenance");
+      }
+    }
     const nextRate = body.hourlyRate != null ? Number(body.hourlyRate) : table.hourlyRate;
     Object.assign(table, {
       name: body.name ?? table.name,
       type: body.type ?? table.type,
       hourlyRate: nextRate,
-      status: body.status ?? table.status,
-      notes: body.notes ?? table.notes,
+      status: hasOpen ? "PLAYING" : nextStatus,
+      notes: body.notes !== undefined ? (body.notes ? String(body.notes) : null) : table.notes,
     });
     // Keep live sessions on this table in sync (no need to stop/restart)
     if (body.hourlyRate != null) {
@@ -862,11 +923,22 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ table });
   }
   if (tableMatch && method === "DELETE") {
+    if (user.role !== "ADMIN") return fail("Owner only");
     const id = tableMatch[1];
-    if (store.sessions.some((s) => s.tableId === id)) {
-      return fail("This table has session history and cannot be deleted. Set it to Maintenance to hide it from play.");
+    const table = store.tables.find((t) => t.id === id);
+    if (!table) return fail("Table not found");
+    if (store.sessions.some((s) => s.tableId === id && isOpenSession(s))) {
+      return fail("Table is in use. Close the session first.");
     }
+    pushDeleted({
+      kind: "TABLE",
+      title: table.name,
+      summary: `Deleted table ${table.name}`,
+      amount: 0,
+      payload: { table: structuredClone(table) },
+    });
     store.tables = store.tables.filter((t) => t.id !== id);
+    log(`${user.name} deleted table ${table.name}`);
     persist();
     return ok({ ok: true });
   }
@@ -1063,7 +1135,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         const custom = new Date(String(body.startTime));
         if (Number.isNaN(custom.getTime())) return fail("Invalid start time");
         if (custom.getTime() > Date.now() + 120_000) return fail("Start time cannot be in the future");
-        // Ignore near-now values (datetime-local has no seconds) — use exact now for a live timer
+        // Ignore near-now values — use exact now for a live timer
         if (Date.now() - custom.getTime() > 90_000) start = custom;
       }
       const session: Session = {
@@ -1136,15 +1208,19 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       const finalAmount = snookerFinal + extras;
       const paidAmount = roundMoney(Number(body.paidAmount || 0));
       const payMethod = normalizePaymentMethod(body.paymentMethod);
+      const contact = resolveCloseContact(body, session.customerId);
+      if (!hasCustomerContact(contact.name, contact.phone)) {
+        return fail("Customer name or phone is required to close");
+      }
       // Ensure a customer record exists so qarza / history keep name + phone
-      if (body.customerName || body.customerPhone) {
-        const name = String(body.customerName || "").trim() || "Walk-in";
-        const phone = body.customerPhone ? String(body.customerPhone).trim() : null;
+      {
+        const name = contact.name || "Walk-in";
+        const phone = contact.phone || null;
         if (session.customerId) {
           const existing = store.customers.find((c) => c.id === session.customerId);
           if (existing) {
-            if (body.customerName) existing.name = name;
-            if (body.customerPhone !== undefined) existing.phone = phone;
+            if (contact.name) existing.name = name;
+            if (contact.phone) existing.phone = phone;
           }
         } else {
           const created: Customer = {
@@ -1157,16 +1233,6 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           store.customers.push(created);
           session.customerId = created.id;
         }
-      } else if (!session.customerId) {
-        const created: Customer = {
-          id: nid("cus"),
-          name: "Walk-in",
-          phone: null,
-          notes: null,
-          createdAt: iso(now),
-        };
-        store.customers.push(created);
-        session.customerId = created.id;
       }
       const end = pause.pausedAt ?? now;
       session.endTime = iso(end);
@@ -1206,6 +1272,126 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       );
       persist();
       return ok({ session: decorateSession(session) });
+    }
+    if (body.action === "nextGame") {
+      // Close current game → stack unpaid as loser-behind (pending), then start fresh on same table
+      const session = store.sessions.find((s) => s.id === body.sessionId);
+      if (!session || !isOpenSession(session)) return fail("Open session not found");
+      const now = new Date();
+      const pause = sessionPause(session);
+      const calc = calculateBill(
+        new Date(session.startTime),
+        now,
+        session.hourlyRate,
+        store.settings.billingMethod,
+        pause.pausedMs,
+        pause.pausedAt,
+      );
+      const extras = sessionSales(session.id).reduce((s, x) => s + x.total, 0);
+      const discount = roundMoney(Number(body.discount || 0));
+      const snookerFinal = applyAdjustments(calc.automaticAmount, discount, 0);
+      const finalAmount = snookerFinal + extras;
+      const paidAmount = roundMoney(Number(body.paidAmount || 0));
+      const payMethod = normalizePaymentMethod(body.paymentMethod);
+      const contact = resolveCloseContact(body, session.customerId);
+      if (!hasCustomerContact(contact.name, contact.phone)) {
+        return fail("Customer name or phone is required for next game / pending");
+      }
+      {
+        const name = contact.name || "Walk-in";
+        const phone = contact.phone || null;
+        if (session.customerId) {
+          const existing = store.customers.find((c) => c.id === session.customerId);
+          if (existing) {
+            if (contact.name) existing.name = name;
+            if (contact.phone) existing.phone = phone;
+          }
+        } else {
+          const created: Customer = {
+            id: nid("cus"),
+            name,
+            phone,
+            notes: null,
+            createdAt: iso(now),
+          };
+          store.customers.push(created);
+          session.customerId = created.id;
+        }
+      }
+
+      const end = pause.pausedAt ?? now;
+      session.endTime = iso(end);
+      session.durationMs = Math.round(calc.durationMs);
+      session.automaticAmount = calc.automaticAmount;
+      session.discount = discount;
+      session.discountReason =
+        discount > 0
+          ? String(body.adjustmentReason || body.discountReason || "").trim() || null
+          : null;
+      session.finalAmount = finalAmount;
+      session.paidAmount = paidAmount;
+      session.pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
+      session.paymentStatus = derivePaymentStatus(finalAmount, paidAmount, discount);
+      session.debtBucket = resolveDebtBucket(
+        session.pendingAmount,
+        body.debtBucket ?? "PENDING",
+      );
+      session.status = "CLOSED";
+      session.pausedAt = null;
+      const behindNote = "Loser behind — next game";
+      session.notes = body.notes
+        ? `${String(body.notes)} · ${behindNote}`
+        : behindNote;
+
+      if (paidAmount > 0) {
+        store.payments.unshift({
+          id: nid("pay"),
+          sessionId: session.id,
+          customerId: session.customerId,
+          userId: user.id,
+          amount: paidAmount,
+          method: payMethod,
+          createdAt: iso(now),
+        });
+      }
+
+      const table = tableById(session.tableId);
+      const nextSession: Session = {
+        id: nid("ses"),
+        customerId: session.customerId,
+        tableId: session.tableId,
+        startTime: iso(now),
+        endTime: null,
+        durationMs: 0,
+        hourlyRate: table?.hourlyRate ?? session.hourlyRate,
+        automaticAmount: 0,
+        discount: 0,
+        discountReason: null,
+        manualAdjustment: 0,
+        finalAmount: 0,
+        paidAmount: 0,
+        pendingAmount: 0,
+        paymentStatus: "UNPAID",
+        debtBucket: "NONE",
+        status: "ACTIVE",
+        pausedAt: null,
+        pausedMs: 0,
+        notes: "Next game after loser behind",
+      };
+      store.sessions.push(nextSession);
+      if (table) table.status = "PLAYING";
+
+      const behind = session.pendingAmount;
+      log(
+        `${user.name} next game on ${table?.name ?? "table"}` +
+          (behind > 0 ? ` · loser behind Rs.${behind}` : ""),
+      );
+      persist();
+      return ok({
+        closed: decorateSession(session),
+        session: decorateSession(nextSession),
+        loserBehind: behind,
+      });
     }
     if (body.action === "updateCustomer") {
       if (user.role !== "ADMIN") return fail("Owner only");
@@ -1268,22 +1454,33 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return fail("Invalid date/time");
       if (end.getTime() <= start.getTime()) return fail("End time must be after start time");
       let customerId = body.customerId ? String(body.customerId) : null;
-      if (!customerId && body.customerName) {
+      const contact = resolveCloseContact(body, customerId);
+      const calc = calculateBill(start, end, table.hourlyRate, store.settings.billingMethod);
+      const discount = roundMoney(Number(body.discount || 0));
+      // Honor exact bill amount entered by staff (avoids 470 → 467 minute rounding)
+      const exactBill =
+        body.billAmount != null && Number.isFinite(Number(body.billAmount))
+          ? roundMoney(Math.max(0, Number(body.billAmount)))
+          : null;
+      const automaticAmount = exactBill ?? calc.automaticAmount;
+      const snookerFinal = applyAdjustments(automaticAmount, discount, 0);
+      const finalAmount = snookerFinal;
+      const paidAmount = roundMoney(Number(body.paidAmount ?? finalAmount));
+      const pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
+      if (pendingAmount > 0 && !hasCustomerContact(contact.name, contact.phone)) {
+        return fail("Customer name or phone is required for pending");
+      }
+      if (!customerId && hasCustomerContact(contact.name, contact.phone)) {
         const created: Customer = {
           id: nid("cus"),
-          name: String(body.customerName),
-          phone: body.customerPhone ? String(body.customerPhone) : null,
+          name: contact.name || "Walk-in",
+          phone: contact.phone || null,
           notes: null,
           createdAt: iso(new Date()),
         };
         store.customers.push(created);
         customerId = created.id;
       }
-      const calc = calculateBill(start, end, table.hourlyRate, store.settings.billingMethod);
-      const discount = roundMoney(Number(body.discount || 0));
-      const snookerFinal = applyAdjustments(calc.automaticAmount, discount, 0);
-      const finalAmount = snookerFinal;
-      const paidAmount = roundMoney(Number(body.paidAmount ?? finalAmount));
       const payMethod = normalizePaymentMethod(body.paymentMethod);
       const session: Session = {
         id: nid("ses"),
@@ -1293,7 +1490,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         endTime: iso(end),
         durationMs: Math.round(calc.durationMs),
         hourlyRate: table.hourlyRate,
-        automaticAmount: calc.automaticAmount,
+        automaticAmount,
         discount,
         discountReason:
           discount > 0
@@ -1302,12 +1499,9 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         manualAdjustment: 0,
         finalAmount,
         paidAmount,
-        pendingAmount: roundMoney(Math.max(0, finalAmount - paidAmount)),
+        pendingAmount,
         paymentStatus: derivePaymentStatus(finalAmount, paidAmount, discount),
-        debtBucket: resolveDebtBucket(
-          roundMoney(Math.max(0, finalAmount - paidAmount)),
-          body.debtBucket,
-        ),
+        debtBucket: resolveDebtBucket(pendingAmount, body.debtBucket),
         status: "CLOSED",
         pausedAt: null,
         pausedMs: 0,
@@ -1803,6 +1997,13 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       if (!expense) return fail("Missing expense");
       if (store.expenses.some((e) => e.id === expense.id)) return fail("Expense already exists");
       store.expenses.unshift(structuredClone(expense));
+    } else if (record.kind === "TABLE") {
+      const table = record.payload.table as Table;
+      if (!table) return fail("Missing table");
+      if (store.tables.some((t) => t.id === table.id)) return fail("Table already exists");
+      const restored = structuredClone(table);
+      if (restored.status === "PLAYING") restored.status = "AVAILABLE";
+      store.tables.push(restored);
     } else {
       return fail("Unsupported record type");
     }

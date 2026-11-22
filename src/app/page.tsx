@@ -102,9 +102,12 @@ export default function DashboardPage() {
     load(true);
     const poll = setInterval(() => load(false), 5000);
     const tick = setInterval(() => setNow(new Date()), 1000);
+    const onSync = () => load(false);
+    window.addEventListener("psl-sync", onSync);
     return () => {
       clearInterval(poll);
       clearInterval(tick);
+      window.removeEventListener("psl-sync", onSync);
     };
   }, [preset]);
 
@@ -116,6 +119,7 @@ export default function DashboardPage() {
     const floor = [
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
+      [t.dashboard.maintenance, k.maintenance ?? 0],
       [t.dashboard.playing, k.playing],
       [t.dashboard.todayPending, pendingLabel],
       [t.dashboard.qarzaTotal, qarzaLabel],
@@ -132,6 +136,7 @@ export default function DashboardPage() {
       [t.reports.totalSessions, k.todaySessions],
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
+      [t.dashboard.maintenance, k.maintenance ?? 0],
       [t.dashboard.playing, k.playing],
       [t.dashboard.todayPending, pendingLabel],
       [t.dashboard.qarzaTotal, qarzaLabel],
@@ -161,6 +166,7 @@ export default function DashboardPage() {
   function statusLabel(table: Dash["tables"][number]) {
     if (table.sessionStatus === "PAUSED") return t.table.paused;
     if (table.status === "PLAYING" && table.startTime) return t.table.playing;
+    if (table.status === "MAINTENANCE") return t.table.maintenance;
     return t.table.available;
   }
 
@@ -203,6 +209,13 @@ export default function DashboardPage() {
     const paused = table.sessionStatus === "PAUSED";
     const busy = busyId === table.id;
     if (!playing) {
+      if (table.status === "MAINTENANCE") {
+        return (
+          <span className="text-sm" style={{ color: "var(--muted)" }}>
+            {t.table.maintenance}
+          </span>
+        );
+      }
       return (
         <LoadingButton className="btn-gold" onClick={() => setStartFor({ id: table.id, name: table.name })}>
           {t.table.start}
@@ -270,7 +283,16 @@ export default function DashboardPage() {
                 <span className="text-sm font-semibold">
                   <span
                     className="ball"
-                    style={{ background: paused ? "#f59e0b" : playing ? "#c8102e" : "#22c55e", marginInlineEnd: 6 }}
+                    style={{
+                      background: paused
+                        ? "#f59e0b"
+                        : playing
+                          ? "#c8102e"
+                          : table.status === "MAINTENANCE"
+                            ? "#64748b"
+                            : "#22c55e",
+                      marginInlineEnd: 6,
+                    }}
                   />
                   {statusLabel(table)}
                 </span>
@@ -484,7 +506,7 @@ export default function DashboardPage() {
         <div className="modal-backdrop" onClick={() => setReceipt(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <Receipt
-              clubName={data?.clubName ?? "Snooker Club"}
+              clubName={data?.clubName ?? "Peshawar Snooker Lounge"}
               currency={data?.currency ?? "Rs."}
               session={receipt}
             />

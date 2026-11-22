@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  CircleDot,
   LayoutDashboard,
   Table2,
   Users,
@@ -30,6 +29,9 @@ import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/format";
 import { SelectField } from "@/components/select-field";
 import { ToastProvider } from "@/components/toast";
+import { ClubLogo } from "@/components/club-logo";
+import { OfflineBanner } from "@/components/offline-banner";
+import { cacheOfflineUser } from "@/lib/offline/session-cache";
 
 /** Staff (manager/cashier): floor ops + payments. Owner/Admin: full access. */
 const links = [
@@ -73,7 +75,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [menuOpen]);
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    cacheOfflineUser(null);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      /* still leave the app if offline */
+    }
     router.push("/login");
     router.refresh();
   }
@@ -99,14 +106,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex items-center justify-between gap-3 mb-8">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-11 w-11 shrink-0 rounded-full grid place-items-center bg-[#c8102e] text-white shadow-[inset_-6px_-8px_12px_rgba(0,0,0,.35)]">
-              <CircleDot size={22} />
-            </div>
+            <ClubLogo size="md" priority />
             <div className="min-w-0">
               <div className="font-[family-name:var(--font-display)] text-lg leading-tight tracking-wide truncate">
                 {t.appName}
               </div>
-              <div className="text-xs text-[#f0d77a]">{me?.role === "ADMIN" ? t.staff.admin : t.staff.cashier}</div>
+              <div className="text-xs text-[#f0d77a]">PSL · {me?.role === "ADMIN" ? t.staff.admin : t.staff.cashier}</div>
             </div>
           </div>
           <button
@@ -155,6 +160,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </button>
       </aside>
       <div className="min-w-0">
+        <OfflineBanner />
         <header
           className="no-print sticky top-0 z-20 flex items-center justify-between gap-2 border-b px-3 py-3 sm:px-4 backdrop-blur"
           style={{ borderColor: "var(--line)", background: "color-mix(in oklab, var(--bg) 82%, transparent)" }}

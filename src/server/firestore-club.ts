@@ -46,6 +46,30 @@ export async function runClubRequest(
   user: DemoUser | null,
 ) {
   const run = writeChain.then(async () => {
+    const method = (init?.method || "GET").toUpperCase();
+    const path = new URL(url, "http://club.local").pathname;
+
+    // Full-store sync for offline ↔ online (client mirrors Firestore locally)
+    if (path === "/api/sync" && method === "GET") {
+      const store = await loadStore();
+      return {
+        ok: true as const,
+        data: { store, updatedAt: new Date().toISOString() },
+      };
+    }
+    if (path === "/api/sync" && method === "PUT") {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { store?: ClubStore }) : {};
+      if (!body.store || typeof body.store !== "object") {
+        return { ok: false as const, error: "Missing store payload" };
+      }
+      await saveStore(body.store);
+      hydrateDemoStore(body.store);
+      return {
+        ok: true as const,
+        data: { ok: true, updatedAt: new Date().toISOString() },
+      };
+    }
+
     const store = await loadStore();
     hydrateDemoStore(store);
     setDemoRequestUser(user);

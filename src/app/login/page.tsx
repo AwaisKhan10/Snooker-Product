@@ -2,9 +2,12 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CircleDot, Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { useI18n } from "@/i18n/provider";
 import { SelectField } from "@/components/select-field";
+import { ClubLogo } from "@/components/club-logo";
+import { cacheOfflineUser } from "@/lib/offline/session-cache";
+import { pullClubSync } from "@/lib/offline/sync";
 
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
@@ -27,6 +30,9 @@ export default function LoginPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : t.login.error);
+      if (data.user) cacheOfflineUser(data.user);
+      // Prime local club DB so the floor keeps working if Wi‑Fi drops later
+      void pullClubSync().catch(() => undefined);
       router.push("/");
       router.refresh();
     } catch (err) {
@@ -39,34 +45,42 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen grid lg:grid-cols-2">
       <section className="felt-panel flex lg:hidden items-center gap-3 px-5 py-4 text-[#f6f1e6]">
-        <div className="h-10 w-10 rounded-full grid place-items-center bg-[#c8102e]">
-          <CircleDot size={20} />
+        <ClubLogo size="sm" priority />
+        <div className="min-w-0">
+          <div className="font-[family-name:var(--font-display)] text-lg leading-tight">{t.appName}</div>
+          <div className="text-xs text-[#9ae66e]">PSL</div>
         </div>
-        <div className="font-[family-name:var(--font-display)] text-lg">{t.appName}</div>
       </section>
       <section className="felt-panel hidden lg:flex flex-col justify-between p-10 text-[#f6f1e6]">
-        <div className="flex items-center gap-3">
-          <div className="h-12 w-12 rounded-full grid place-items-center bg-[#c8102e]">
-            <CircleDot />
+        <div className="flex items-center gap-4">
+          <ClubLogo size="lg" priority />
+          <div>
+            <div className="font-[family-name:var(--font-display)] text-2xl leading-tight">{t.appName}</div>
+            <div className="text-sm text-[#9ae66e] tracking-[0.2em]">PSL</div>
           </div>
-          <div className="font-[family-name:var(--font-display)] text-2xl">{t.appName}</div>
         </div>
-        <div>
-          <h1 className="font-[family-name:var(--font-display)] text-5xl leading-tight">
-            Live tables. Exact billing. Full control.
-          </h1>
-          <p className="mt-4 max-w-md text-[#f0d77a]">
-            Timers are calculated from database start timestamps — refresh-safe, per-minute accurate.
-          </p>
+        <div className="grid gap-6">
+          <ClubLogo size="hero" className="!rounded-2xl !w-full !h-auto aspect-[3/2] max-w-md" />
+          <div>
+            <h1 className="font-[family-name:var(--font-display)] text-5xl leading-tight">
+              Live tables. Exact billing. Full control.
+            </h1>
+            <p className="mt-4 max-w-md text-[#f0d77a]">
+              Timers are calculated from database start timestamps — refresh-safe, per-minute accurate.
+            </p>
+          </div>
         </div>
-        <div className="text-sm opacity-80">Peshawar Snooker Lounge</div>
+        <div className="text-sm opacity-80">Peshawar Snooker Lounge · PSL</div>
       </section>
       <section className="grid place-items-center p-4 sm:p-6">
         <form onSubmit={onSubmit} className="w-full max-w-md kpi">
-          <div className="mb-6 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-bold">{t.login.title}</h2>
-              <p className="text-sm" style={{ color: "var(--muted)" }}>{t.login.subtitle}</p>
+          <div className="mb-6 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <ClubLogo size="md" className="lg:hidden" />
+              <div>
+                <h2 className="text-2xl font-bold">{t.login.title}</h2>
+                <p className="text-sm" style={{ color: "var(--muted)" }}>{t.login.subtitle}</p>
+              </div>
             </div>
             <SelectField
               autoWidth

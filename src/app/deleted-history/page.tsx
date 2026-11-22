@@ -12,7 +12,7 @@ import { money } from "@/lib/format";
 
 type DeletedRecord = {
   id: string;
-  kind: "BILL" | "PAYMENT_UNDO" | "PAYMENT_EDIT" | "EXPENSE";
+  kind: "BILL" | "PAYMENT_UNDO" | "PAYMENT_EDIT" | "EXPENSE" | "TABLE";
   title: string;
   summary: string;
   amount: number;
@@ -67,6 +67,8 @@ export default function DeletedHistoryPage() {
         return t.common.deletedKindEdit;
       case "EXPENSE":
         return t.common.deletedKindExpense;
+      case "TABLE":
+        return t.common.deletedKindTable;
       default:
         return kind;
     }

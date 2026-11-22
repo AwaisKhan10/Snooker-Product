@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { format } from "date-fns";
@@ -33,6 +34,17 @@ export function Receipt({
 }) {
   return (
     <div id="receipt" className="mx-auto max-w-sm bg-white text-black p-6 rounded-xl">
+      <div className="mx-auto mb-3 flex justify-center">
+        <span className="relative inline-flex h-16 w-24 overflow-hidden rounded-lg bg-black">
+          <Image
+            src="/psl-logo.png"
+            alt={clubName}
+            width={96}
+            height={64}
+            className="h-full w-full object-contain"
+          />
+        </span>
+      </div>
       <h1 className="text-center font-[family-name:var(--font-display)] text-2xl">{clubName}</h1>
       <p className="text-center text-xs opacity-70">{address}<br />{phone}</p>
       <hr className="my-3" />

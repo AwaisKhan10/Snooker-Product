@@ -8,6 +8,7 @@ import {
   calculateBillFromDuration,
   durationMsFromAmount,
   formatDuration,
+  minutesFromMs,
   roundMoney,
   type BillingMethod,
 } from "@/lib/billing";
@@ -30,12 +31,18 @@ type SessionLite = {
   tableId?: string;
   startTime: string;
   hourlyRate: number;
-  customer?: { name: string } | null;
+  customer?: { name: string; phone?: string | null } | null;
   sales?: SaleLine[];
   status?: string;
   pausedAt?: string | null;
   pausedMs?: number;
 };
+
+function hasCloseContact(name: string, phone: string) {
+  const n = name.trim();
+  const p = phone.trim();
+  return Boolean((n && n !== "Walk-in") || p);
+}
 
 function paymentMethodLabel(t: ReturnType<typeof useI18n>["t"], method: PaymentMethod): string {
   const map: Record<PaymentMethod, string> = {
@@ -173,6 +180,7 @@ export function StartModal({
             <input
               className="input"
               type="datetime-local"
+              step="1"
               value={startAt}
               max={toLocalInputValue(new Date())}
               onChange={(e) => setStartAt(e.target.value)}
@@ -258,7 +266,7 @@ export function StopModal({
     setManualPrice("");
     setManualQty(1);
     setCloseCustomerName(session.customer?.name && session.customer.name !== "Walk-in" ? session.customer.name : "");
-    setCloseCustomerPhone("");
+    setCloseCustomerPhone(session.customer?.phone ?? "");
     setDebtBucket("PENDING");
     setSales(session.sales ?? []);
     setLiveStatus(session.status ?? "ACTIVE");
@@ -365,6 +373,10 @@ export function StopModal({
   }
 
   async function close() {
+    if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
+      showSnack(remaining > 0 ? t.session.contactRequiredPending : t.session.contactRequired);
+      return;
+    }
     const payNow = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
     const left = Math.max(0, roundMoney(finalAmount - payNow));
     if (left > 0) {
@@ -407,6 +419,50 @@ export function StopModal({
     }
   }
 
+  async function nextGame() {
+    if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
+      showSnack(t.session.contactRequiredPending);
+      return;
+    }
+    const payNow = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
+    const behind = Math.max(0, roundMoney(finalAmount - payNow));
+    const ok = confirm(
+      t.session.confirmNextGame.replace("{behind}", money(behind, currency)),
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await api<{ session: unknown; loserBehind: number }>("/api/sessions", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "nextGame",
+          sessionId: session!.id,
+          discount,
+          paidAmount: payNow,
+          paymentMethod: payMethod,
+          adjustmentReason: reason,
+          customerName: closeCustomerName.trim() || undefined,
+          customerPhone: closeCustomerPhone.trim() || undefined,
+          debtBucket: behind > 0 ? "PENDING" : "NONE",
+        }),
+      });
+      toast(
+        t.session.nextGameStarted.replace(
+          "{behind}",
+          money(res.loserBehind ?? behind, currency),
+        ),
+      );
+      onDone(res.session);
+      onClose();
+    } catch (e) {
+      showSnack(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canClose = hasCloseContact(closeCustomerName, closeCustomerPhone);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -435,6 +491,9 @@ export function StopModal({
             />
           </label>
         </div>
+        {!canClose ? (
+          <p className="mb-3 text-sm text-[#c8102e]">{t.session.contactHint}</p>
+        ) : null}
         <div className="grid grid-cols-2 gap-3 mb-4 text-sm">
           <div className="kpi">{t.table.duration}<div className="text-lg font-bold">{formatDuration(calc.durationMs)}</div></div>
           <div className="kpi">{t.session.autoBill}<div className="text-lg font-bold">{money(calc.automaticAmount, currency)}</div></div>
@@ -593,9 +652,16 @@ export function StopModal({
           {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
         </div>
 
-        <div className="flex gap-2 justify-end">
+        <p className="text-sm mb-3" style={{ color: "var(--muted)" }}>
+          {t.session.nextGameHint}
+        </p>
+
+        <div className="flex flex-wrap gap-2 justify-end">
           <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
-          <LoadingButton className="btn-danger" loading={busy} onClick={close}>
+          <LoadingButton className="btn-felt" loading={busy} disabled={!canClose} onClick={nextGame}>
+            {t.session.nextGame}
+          </LoadingButton>
+          <LoadingButton className="btn-danger" loading={busy} disabled={!canClose} onClick={close}>
             {remaining > 0 ? t.session.closeWithQarza : t.session.close}
           </LoadingButton>
         </div>
@@ -625,6 +691,7 @@ export function ManualSessionModal({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [startAt, setStartAt] = useState("");
+  const [endAt, setEndAt] = useState("");
   const [minutes, setMinutes] = useState(60);
   const [billAmount, setBillAmount] = useState(0);
   const [paid, setPaid] = useState(0);
@@ -637,15 +704,17 @@ export function ManualSessionModal({
   const [currency, setCurrency] = useState("Rs.");
   const [billingMethod, setBillingMethod] = useState<BillingMethod>("PER_MINUTE");
   const [error, setError] = useState("");
+  const [amountPinned, setAmountPinned] = useState(false);
   const paidTouched = useRef(false);
-  const syncLock = useRef<"minutes" | "amount" | null>(null);
 
   useEffect(() => {
     if (!open) return;
     paidTouched.current = false;
-    syncLock.current = null;
+    setAmountPinned(false);
     const now = new Date();
-    setStartAt(toLocalInputValue(now));
+    const hourAgo = new Date(now.getTime() - 60 * 60_000);
+    setStartAt(toLocalInputValue(hourAgo));
+    setEndAt(toLocalInputValue(now));
     setMinutes(60);
     setBillAmount(0);
     setCustomerId("");
@@ -673,46 +742,96 @@ export function ManualSessionModal({
 
   const table = tables.find((x) => x.id === tableId);
   const startDate = fromLocalInputValue(startAt);
-  const durationMs = Math.max(0, Math.round(minutes * 60_000));
-  const endDate = startDate ? new Date(startDate.getTime() + durationMs) : null;
+  const endDate = fromLocalInputValue(endAt);
+  const durationMs =
+    startDate && endDate && endDate > startDate
+      ? endDate.getTime() - startDate.getTime()
+      : Math.max(0, Math.round(minutes * 60_000));
   const preview =
     table && durationMs > 0
       ? calculateBillFromDuration(durationMs, table.hourlyRate, billingMethod)
       : null;
-  const finalAmount = preview ? applyAdjustments(preview.automaticAmount, discount, 0) : 0;
+  const rateAmount = preview?.automaticAmount ?? 0;
+  const baseAmount = amountPinned ? billAmount : rateAmount;
+  const finalAmount = applyAdjustments(baseAmount, discount, 0);
   const remaining = Math.max(0, roundMoney(finalAmount - paid));
 
   useEffect(() => {
-    if (!open || !table) return;
-    if (syncLock.current === "amount") return;
+    if (!open || !table || amountPinned) return;
     const next = calculateBillFromDuration(durationMs, table.hourlyRate, billingMethod).automaticAmount;
     setBillAmount(next);
-  }, [open, table, durationMs, billingMethod]);
+  }, [open, table, durationMs, billingMethod, amountPinned]);
 
   useEffect(() => {
-    if (!open || !preview) return;
+    if (!open || (!preview && !amountPinned)) return;
     if (!paidTouched.current) setPaid(finalAmount);
-  }, [open, finalAmount, preview]);
+  }, [open, finalAmount, preview, amountPinned]);
+
+  function applyMinutesFromRange(start: Date, end: Date) {
+    setMinutes(minutesFromMs(end.getTime() - start.getTime()));
+  }
+
+  function onStartChange(value: string) {
+    setAmountPinned(false);
+    setStartAt(value);
+    const start = fromLocalInputValue(value);
+    const end = fromLocalInputValue(endAt);
+    if (start && end && end > start) {
+      applyMinutesFromRange(start, end);
+    } else if (start) {
+      const nextEnd = new Date(start.getTime() + Math.max(0, minutes) * 60_000);
+      setEndAt(toLocalInputValue(nextEnd));
+    }
+  }
+
+  function onEndChange(value: string) {
+    setAmountPinned(false);
+    setEndAt(value);
+    const start = fromLocalInputValue(startAt);
+    const end = fromLocalInputValue(value);
+    if (start && end && end > start) {
+      applyMinutesFromRange(start, end);
+    }
+  }
 
   function onMinutesChange(value: number) {
     const next = Math.max(0, Number.isFinite(value) ? value : 0);
-    syncLock.current = "minutes";
+    setAmountPinned(false);
     setMinutes(next);
+    const start = fromLocalInputValue(startAt) ?? new Date();
+    if (!fromLocalInputValue(startAt)) setStartAt(toLocalInputValue(start));
+    setEndAt(toLocalInputValue(new Date(start.getTime() + Math.round(next * 60_000))));
   }
 
   function onAmountChange(value: number) {
     if (!table) return;
     const next = Math.max(0, Number.isFinite(value) ? roundMoney(value) : 0);
-    syncLock.current = "amount";
+    setAmountPinned(true);
     setBillAmount(next);
     const ms = durationMsFromAmount(next, table.hourlyRate, billingMethod);
-    setMinutes(Math.max(0, Math.round(ms / 60_000)));
+    setMinutes(minutesFromMs(ms));
+    const start = fromLocalInputValue(startAt) ?? new Date();
+    if (!fromLocalInputValue(startAt)) setStartAt(toLocalInputValue(start));
+    setEndAt(toLocalInputValue(new Date(start.getTime() + ms)));
   }
 
   if (!open) return null;
 
   async function save() {
-    if (!startDate || !endDate || !tableId || !preview) return;
+    if (!startDate || !endDate || !tableId) return;
+    if (durationMs <= 0 && baseAmount <= 0) return;
+    if (endDate <= startDate) {
+      setError("End time must be after start time");
+      return;
+    }
+    const selected = customers.find((c) => c.id === customerId);
+    const contactOk = customerId
+      ? hasCloseContact(selected?.name ?? "", selected?.phone ?? "")
+      : hasCloseContact(name, phone);
+    if (remaining > 0 && !contactOk) {
+      setError(t.session.contactRequiredPending);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -726,6 +845,7 @@ export function ManualSessionModal({
           customerPhone: phone || undefined,
           startTime: startDate.toISOString(),
           endTime: endDate.toISOString(),
+          billAmount: baseAmount,
           discount,
           adjustmentReason: reason.trim() || undefined,
           paidAmount: paid,
@@ -779,22 +899,53 @@ export function ManualSessionModal({
         </label>
         {!customerId && (
           <div className="grid gap-3 mb-3">
-            <input className="input" placeholder={t.customer.name} value={name} onChange={(e) => setName(e.target.value)} />
-            <input className="input" placeholder={t.customer.phone} value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <input
+              className="input"
+              placeholder={`${t.customer.name}${remaining > 0 ? " *" : ""}`}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <input
+              className="input"
+              placeholder={`${t.customer.phone}${remaining > 0 ? " *" : ""}`}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+            />
+            {remaining > 0 ? (
+              <p className="text-xs text-[#c8102e]">{t.session.contactRequiredPending}</p>
+            ) : null}
           </div>
         )}
 
-        <label className="grid gap-1 text-sm mb-3">
-          {t.session.startAt}
-          <input className="input" type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
-        </label>
+        <div className="grid sm:grid-cols-2 gap-3 mb-3">
+          <label className="grid gap-1 text-sm">
+            {t.session.startAt}
+            <input
+              className="input"
+              type="datetime-local"
+              step="1"
+              value={startAt}
+              onChange={(e) => onStartChange(e.target.value)}
+            />
+          </label>
+          <label className="grid gap-1 text-sm">
+            {t.session.endAt}
+            <input
+              className="input"
+              type="datetime-local"
+              step="1"
+              value={endAt}
+              onChange={(e) => onEndChange(e.target.value)}
+            />
+          </label>
+        </div>
 
         <div className="grid sm:grid-cols-2 gap-3 mb-3">
           <label className="grid gap-1 text-sm">
             {t.session.playMinutes}
             <NumberField
               min={0}
-              step="1"
+              step="0.01"
               value={minutes}
               onChange={(n) => onMinutesChange(n)}
             />
@@ -810,10 +961,24 @@ export function ManualSessionModal({
           </label>
         </div>
 
-        {preview && (
+        {(preview || amountPinned) && (
           <div className="grid grid-cols-2 gap-3 mb-3 text-sm">
-            <div className="kpi">{t.table.duration}<div className="font-bold">{formatDuration(preview.durationMs)}</div></div>
-            <div className="kpi">{t.session.final}<div className="font-bold">{money(finalAmount, currency)}</div></div>
+            <div className="kpi">
+              {t.table.duration}
+              <div className="font-bold tabular-nums">{formatDuration(durationMs)}</div>
+              <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                HH:MM:SS
+              </div>
+            </div>
+            <div className="kpi">
+              {t.session.final}
+              <div className="font-bold tabular-nums">{money(finalAmount, currency)}</div>
+              {amountPinned ? (
+                <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                  Exact amount
+                </div>
+              ) : null}
+            </div>
           </div>
         )}
 
@@ -868,7 +1033,14 @@ export function ManualSessionModal({
 
         <div className="flex gap-2 justify-end">
           <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
-          <LoadingButton className="btn-gold" loading={busy} disabled={!preview} onClick={save}>{title}</LoadingButton>
+          <LoadingButton
+            className="btn-gold"
+            loading={busy}
+            disabled={durationMs <= 0 && baseAmount <= 0}
+            onClick={save}
+          >
+            {title}
+          </LoadingButton>
         </div>
       </div>
     </div>

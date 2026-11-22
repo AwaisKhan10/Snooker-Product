@@ -21,8 +21,19 @@ const urdu = Noto_Nastaliq_Urdu({
 });
 
 export const metadata: Metadata = {
-  title: "Peshawar Snooker Lounge",
-  description: "Snooker club management system",
+  title: "Peshawar Snooker Lounge (PSL)",
+  description: "Peshawar Snooker Lounge — club tables, billing & pending (works offline)",
+  applicationName: "PSL",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "PSL",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: [{ url: "/icon.png", type: "image/png" }],
+    apple: [{ url: "/apple-icon.png", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

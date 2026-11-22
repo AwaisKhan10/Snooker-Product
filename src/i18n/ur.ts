@@ -1,7 +1,7 @@
 import type { Dictionary } from "./en";
 
 export const ur: Dictionary = {
-  appName: "سنوکر کلب",
+  appName: "پشاور سنوکر لاؤنج",
   login: {
     title: "اسٹاف لاگ ان",
     subtitle: "ٹیبلز، سیشنز اور بلنگ کے لیے سائن ان کریں",
@@ -38,6 +38,7 @@ export const ur: Dictionary = {
     title: "ڈیش بورڈ",
     totalTables: "کل ٹیبلز",
     available: "دستیاب ٹیبلز",
+    maintenance: "مرمت",
     playing: "چل رہی ٹیبلز",
     todaySessions: "آج کے سیشنز",
     todayCustomers: "آج کے کسٹمرز",
@@ -80,7 +81,7 @@ export const ur: Dictionary = {
     edit: "ٹیبل تبدیل کریں",
     delete: "ٹیبل حذف کریں",
     confirmDelete: "یہ ٹیبل حذف کریں؟",
-    cannotDelete: "اس ٹیبل کی سیشن ہسٹری ہے اس لیے حذف نہیں ہو سکتی۔ اسے مرمت پر سیٹ کریں۔",
+    cannotDelete: "ٹیبل استعمال میں ہے۔ پہلے سیشن بند کریں، پھر حذف کریں۔",
     perHour: "/گھنٹہ",
   },
   session: {
@@ -117,7 +118,7 @@ export const ur: Dictionary = {
     addPast: "پرانا سیشن شامل کریں",
     addPastHint: "جو گیم پہلے کھیل چکے ہیں اسے ریکارڈ کریں",
     addPayment: "ادائیگی شامل کریں",
-    addPaymentHint: "ٹیبل چنیں — وقت یا رقم لکھیں؛ دونوں خود اپ ڈیٹ ہوں گے",
+    addPaymentHint: "ٹیبل چنیں — شروع/ختم وقت یا منٹ/رقم لکھیں",
     playMinutes: "کھیل کا وقت (منٹ)",
     billAmount: "بل رقم (روپے)",
     placeRemainder: "بقایا کہاں رکھیں",
@@ -138,6 +139,14 @@ export const ur: Dictionary = {
     closeWithQarza: "بند کریں اور بقایا رکھیں",
     confirmQarza: "ادا {paid}. بقایا {pending} محفوظ ہوگا۔ جاری رکھیں؟",
     removeItem: "ہٹائیں",
+    nextGame: "اگلا گیم (ہارے کے پیچھے)",
+    nextGameHint: "اس گیم کی بقایا رقم ہارنے والے کے پیچھے رہے گی، پھر اسی ٹیبل پر نیا ٹائمر شروع",
+    confirmNextGame: "ہارے کے پیچھے Rs.{behind} رکھیں اور اگلا گیم شروع کریں؟",
+    nextGameStarted: "ہارے کے پیچھے Rs.{behind} — اگلا گیم شروع",
+    loserBehind: "ہارے کے پیچھے",
+    contactRequired: "بند کرنے کے لیے نام یا فون نمبر لکھیں",
+    contactRequiredPending: "Pending میں بھیجنے سے پہلے نام یا فون لکھیں",
+    contactHint: "بند / Pending کے لیے نام یا فون ضروری ہے",
   },
   payment: {
     paid: "ادا شدہ",
@@ -296,6 +305,12 @@ export const ur: Dictionary = {
     deletedKindUndo: "ادائیگی واپس",
     deletedKindEdit: "ادائیگی ایڈٹ",
     deletedKindExpense: "ڈیلیٹ خرچ",
+    deletedKindTable: "ڈیلیٹ ٹیبل",
+    offlineMode: "آف لائن موڈ — ٹیبل اور بلنگ چلتی رہے گی۔ وائی فائی آن ہوتے ہی ڈیٹا محفوظ ہو جائے گا۔",
+    offlinePendingSync: "آن لائن — آف لائن تبدیلیاں سنک ہونے والی ہیں",
+    syncing: "کلب ڈیٹا سنک ہو رہا ہے…",
+    syncNow: "اب سنک کریں",
+    online: "آن لائن",
   },
   products: {
     title: "پروڈکٹس / POS",

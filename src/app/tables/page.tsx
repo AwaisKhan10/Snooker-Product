@@ -55,7 +55,13 @@ export default function TablesPage() {
 
   function openEdit(tb: Table) {
     setEditing(tb.id);
-    setForm({ name: tb.name, type: tb.type, hourlyRate: tb.hourlyRate, notes: tb.notes ?? "", status: tb.status });
+    setForm({
+      name: tb.name,
+      type: tb.type,
+      hourlyRate: tb.hourlyRate,
+      notes: tb.notes ?? "",
+      status: tb.status === "MAINTENANCE" ? "MAINTENANCE" : "AVAILABLE",
+    });
     setError("");
     setDialogOpen(true);
   }
