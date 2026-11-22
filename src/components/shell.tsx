@@ -165,7 +165,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="no-print sticky top-0 z-20 flex items-center justify-between gap-2 border-b px-3 py-3 sm:px-4 backdrop-blur"
           style={{ borderColor: "var(--line)", background: "color-mix(in oklab, var(--bg) 82%, transparent)" }}
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               className="btn btn-ghost lg:hidden !px-2"
@@ -174,12 +174,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu size={18} />
             </button>
-            <div className="truncate text-sm" style={{ color: "var(--muted)" }}>
-              <span className="sm:hidden">{me?.name}</span>
-              <span className="hidden sm:inline">{me?.name} · {me?.email}</span>
+            <ClubLogo size="sm" className="!rounded-lg" />
+            <div className="min-w-0">
+              <div className="truncate font-[family-name:var(--font-display)] text-sm sm:text-base leading-tight tracking-wide">
+                {t.appName}
+              </div>
+              <div className="text-[10px] sm:text-xs tracking-[0.18em] text-[#6fbf4a]">PSL</div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <div className="min-w-0 text-end">
+              <div className="truncate text-sm font-medium max-w-[7.5rem] sm:max-w-[14rem]">
+                {me?.name}
+              </div>
+              <div className="truncate text-xs max-w-[7.5rem] sm:max-w-[14rem]" style={{ color: "var(--muted)" }}>
+                {me?.email}
+              </div>
+            </div>
             <SelectField
               autoWidth
               className="!w-auto !min-h-10 !py-2"
