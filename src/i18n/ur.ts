@@ -170,6 +170,8 @@ export const ur: Dictionary = {
     confirmMoveQarza: "یہ بل قرضہ میں بھیجیں؟",
     allMethods: "تمام طریقے",
     whoPaid: "کس نے ادائیگی کی",
+    collectedTotal: "کل وصولی",
+    myCollections: "میری وصولی (مالک کے حساب کے لیے)",
   },
   customer: {
     title: "کسٹمرز",

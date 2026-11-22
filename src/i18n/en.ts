@@ -168,6 +168,8 @@ export const en = {
     confirmMoveQarza: "Move this bill to Qarza?",
     allMethods: "All methods",
     whoPaid: "Who paid",
+    collectedTotal: "Collected total",
+    myCollections: "My collections (for owner hisaab)",
   },
   customer: {
     title: "Customers",

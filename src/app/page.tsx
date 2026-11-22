@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
-import { StartModal, StopModal } from "@/components/session-modals";
+import { ManualSessionModal, StartModal, StopModal } from "@/components/session-modals";
 import { SessionProductsModal } from "@/components/session-products-modal";
 import { Receipt } from "@/components/receipt";
 import { PeriodSelect } from "@/components/period-select";
@@ -74,6 +74,7 @@ export default function DashboardPage() {
   const [productsFor, setProductsFor] = useState<Dash["tables"][number] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadingDash, setLoadingDash] = useState(true);
+  const [addPaymentOpen, setAddPaymentOpen] = useState(false);
   const [receipt, setReceipt] = useState<null | {
     table?: { name: string };
     customer?: { name: string } | null;
@@ -116,7 +117,14 @@ export default function DashboardPage() {
     const k = data.kpis;
     const pendingLabel = `${k.todayPendingCount ?? k.pendingCount ?? k.unpaidCount} · ${money(k.todayPendingAmount ?? k.pendingAmount ?? k.unpaidAmount ?? 0, data.currency)}`;
     const qarzaLabel = `${k.qarzaCount ?? 0} · ${money(k.qarzaAmount ?? 0, data.currency)}`;
+    // Cashier + owner both see today's revenue (owner can take hisaab from cashier)
+    const revenueBlock: Array<[string, string | number]> = [
+      [t.dashboard.todayRevenue, money(k.todayRevenue, data.currency)],
+      [t.reports.snookerRevenue, money(k.snookerRevenue ?? 0, data.currency)],
+      [t.reports.productRevenue, money(k.productRevenue ?? 0, data.currency)],
+    ];
     const floor = [
+      ...revenueBlock,
       [t.dashboard.totalTables, k.totalTables],
       [t.dashboard.available, k.available],
       [t.dashboard.maintenance, k.maintenance ?? 0],
@@ -128,9 +136,7 @@ export default function DashboardPage() {
     ] as Array<[string, string | number]>;
     if (!isAdmin) return floor;
     return [
-      [t.reports.totalRevenue, money(k.todayRevenue, data.currency)],
-      [t.reports.snookerRevenue, money(k.snookerRevenue ?? 0, data.currency)],
-      [t.reports.productRevenue, money(k.productRevenue ?? 0, data.currency)],
+      ...revenueBlock,
       [t.reports.profit, money(k.todayProfit, data.currency)],
       [t.reports.totalCustomers, k.todayCustomers],
       [t.reports.totalSessions, k.todaySessions],
@@ -245,18 +251,23 @@ export default function DashboardPage() {
 
   return (
     <AppShell>
-      <div className="page-head">
+      <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.dashboard.title}</h1>
-        {isAdmin ? (
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <span className="text-sm shrink-0" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
-            <PeriodSelect
-              value={preset}
-              onChange={setPreset}
-              options={["today", "week", "month", "year"]}
-            />
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <LoadingButton className="btn-gold" onClick={() => setAddPaymentOpen(true)}>
+            {t.session.addPayment}
+          </LoadingButton>
+          {isAdmin ? (
+            <>
+              <span className="text-sm shrink-0" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
+              <PeriodSelect
+                value={preset}
+                onChange={setPreset}
+                options={["today", "week", "month", "year"]}
+              />
+            </>
+          ) : null}
+        </div>
       </div>
       {loadingDash && !data ? (
         <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>{t.common.loading}</p>
@@ -517,6 +528,12 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      <ManualSessionModal
+        open={addPaymentOpen}
+        mode="payment"
+        onClose={() => setAddPaymentOpen(false)}
+        onDone={() => load(false)}
+      />
     </AppShell>
   );
 }

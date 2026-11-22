@@ -109,6 +109,11 @@ export default function PaymentsPage() {
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }, [visiblePayments]);
 
+  const collectedTotal = useMemo(
+    () => visiblePayments.reduce((sum, p) => sum + Number(p.amount || 0), 0),
+    [visiblePayments],
+  );
+
   const editSession = editFor?.session ?? null;
   const editExtras = useMemo(
     () => (editSession?.sales ?? []).reduce((sum, line) => sum + Number(line.total || 0), 0),
@@ -184,8 +189,14 @@ export default function PaymentsPage() {
         </table>
       </div>
 
-      <h2 className="font-semibold mb-3">{t.payment.byMethod}</h2>
-      <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3 mb-6">
+      <h2 className="font-semibold mb-3">
+        {isAdmin ? t.payment.byMethod : t.payment.myCollections}
+      </h2>
+      <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
+        <div className="kpi">
+          <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.payment.collectedTotal}</div>
+          <div className="text-xl font-bold mt-1 text-[#d4af37]">{money(collectedTotal)}</div>
+        </div>
         {byMethod.map(([method, total]) => (
           <div key={method} className="kpi">
             <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{methodLabel(t, method)}</div>
