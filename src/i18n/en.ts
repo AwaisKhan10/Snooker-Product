@@ -70,6 +70,8 @@ export const en = {
     paused: "Stopped",
     available: "Available",
     playing: "Playing",
+    inPlay: "In play",
+    endGame: "End Game",
     maintenance: "Maintenance",
     hourlyRate: "Hourly Rate",
     type: "Type",

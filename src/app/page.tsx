@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
 import { ManualSessionModal, StartModal, StopModal } from "@/components/session-modals";
@@ -9,6 +8,7 @@ import { SessionProductsModal } from "@/components/session-products-modal";
 import { Receipt } from "@/components/receipt";
 import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
+import { SnookerTableCard, type SnookerTableTone } from "@/components/snooker-table-card";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
@@ -16,6 +16,8 @@ import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import type { DatePreset } from "@/lib/dates";
 import { money } from "@/lib/format";
+
+const TABLE_TONES: SnookerTableTone[] = ["green", "green", "blue", "green"];
 
 type Dash = {
   kpis: Record<string, number>;
@@ -169,11 +171,16 @@ export default function DashboardPage() {
     );
   }
 
-  function statusLabel(table: Dash["tables"][number]) {
-    if (table.sessionStatus === "PAUSED") return t.table.paused;
-    if (table.status === "PLAYING" && table.startTime) return t.table.playing;
-    if (table.status === "MAINTENANCE") return t.table.maintenance;
-    return t.table.available;
+  function tableNumber(table: Dash["tables"][number], index: number) {
+    const match = table.name.match(/(\d+)/);
+    return match ? match[1]! : String(index + 1);
+  }
+
+  function tableTone(table: Dash["tables"][number], index: number): SnookerTableTone {
+    if (table.sessionStatus === "PAUSED") return "amber";
+    if (table.status === "PLAYING" && table.startTime) return "black";
+    if (table.status === "MAINTENANCE") return "slate";
+    return TABLE_TONES[index % TABLE_TONES.length]!;
   }
 
   async function pauseSession(table: Dash["tables"][number]) {
@@ -210,45 +217,6 @@ export default function DashboardPage() {
     }
   }
 
-  function ActionButtons({ table }: { table: Dash["tables"][number] }) {
-    const playing = !!table.sessionId && table.startTime;
-    const paused = table.sessionStatus === "PAUSED";
-    const busy = busyId === table.id;
-    if (!playing) {
-      if (table.status === "MAINTENANCE") {
-        return (
-          <span className="text-sm" style={{ color: "var(--muted)" }}>
-            {t.table.maintenance}
-          </span>
-        );
-      }
-      return (
-        <LoadingButton className="btn-gold" onClick={() => setStartFor({ id: table.id, name: table.name })}>
-          {t.table.start}
-        </LoadingButton>
-      );
-    }
-    return (
-      <div className="flex flex-wrap gap-2">
-        <LoadingButton className="btn-felt" onClick={() => setProductsFor(table)}>
-          {t.session.addProducts}
-        </LoadingButton>
-        {paused ? (
-          <LoadingButton className="btn-felt" loading={busy} onClick={() => resumeSession(table)}>
-            {t.table.resume}
-          </LoadingButton>
-        ) : (
-          <LoadingButton className="btn-danger" loading={busy} onClick={() => pauseSession(table)}>
-            {t.table.stop}
-          </LoadingButton>
-        )}
-        <LoadingButton className="btn-gold" onClick={() => setStopFor(table)}>
-          {t.table.closeBill}
-        </LoadingButton>
-      </div>
-    );
-  }
-
   return (
     <AppShell>
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
@@ -282,95 +250,104 @@ export default function DashboardPage() {
       </div>
 
       <h2 className="text-lg font-semibold mb-3">{t.dashboard.tableStatus}</h2>
-      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4 mb-6">
-        {data?.tables.map((table) => {
+      <div className="snooker-floor">
+        {data?.tables.map((table, index) => {
           const playing = !!table.sessionId && table.startTime;
           const paused = table.sessionStatus === "PAUSED";
           const calc = tableCalc(table);
+          const busy = busyId === table.id;
           return (
-            <div key={table.id} className="kpi">
-              <div className="flex items-center justify-between">
-                <div className="font-[family-name:var(--font-display)] text-xl">{table.name}</div>
-                <span className="text-sm font-semibold">
-                  <span
-                    className="ball"
-                    style={{
-                      background: paused
-                        ? "#f59e0b"
-                        : playing
-                          ? "#c8102e"
-                          : table.status === "MAINTENANCE"
-                            ? "#64748b"
-                            : "#22c55e",
-                      marginInlineEnd: 6,
-                    }}
-                  />
-                  {statusLabel(table)}
-                </span>
-              </div>
-              <div className="mt-3 text-sm" style={{ color: "var(--muted)" }}>
-                {playing ? table.customer : "—"} · {data.currency}{table.hourlyRate}{t.table.perHour}
-              </div>
-              {playing && calc ? (
-                <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <div className="font-mono text-2xl">{formatDuration(calc.durationMs)}</div>
-                    <div className="text-[#d4af37] font-bold">
-                      {money(calc.automaticAmount + (table.extrasTotal || 0), data.currency)}
+            <SnookerTableCard
+              key={table.id}
+              number={tableNumber(table, index)}
+              name={table.name}
+              tone={tableTone(table, index)}
+              status={
+                playing ? (
+                  <span className="snooker-badge snooker-badge--live">
+                    <span className="snooker-badge__dot" />
+                    {paused ? t.table.paused : t.table.inPlay}
+                  </span>
+                ) : (
+                  <span className="snooker-badge">
+                    {table.status === "MAINTENANCE" ? t.table.maintenance : t.table.available}
+                  </span>
+                )
+              }
+              footer={
+                playing ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-end-game"
+                      disabled={busy}
+                      onClick={() => setStopFor(table)}
+                    >
+                      {t.table.endGame}
+                    </button>
+                    <div className="snooker-table__actions">
+                      <LoadingButton className="btn-felt" onClick={() => setProductsFor(table)}>
+                        {t.session.addProducts}
+                      </LoadingButton>
+                      {paused ? (
+                        <LoadingButton className="btn-felt" loading={busy} onClick={() => resumeSession(table)}>
+                          {t.table.resume}
+                        </LoadingButton>
+                      ) : (
+                        <LoadingButton className="btn-ghost" loading={busy} onClick={() => pauseSession(table)}>
+                          {t.table.stop}
+                        </LoadingButton>
+                      )}
                     </div>
-                    {(table.extrasTotal || 0) > 0 ? (
-                      <div className="text-xs" style={{ color: "var(--muted)" }}>
-                        {t.session.snookerCharges} {money(calc.automaticAmount, data.currency)} · {t.session.products} {money(table.extrasTotal || 0, data.currency)}
-                      </div>
-                    ) : null}
-                    <div className="text-xs">{table.startTime && format(new Date(table.startTime), "hh:mm a")}</div>
+                  </>
+                ) : table.status === "MAINTENANCE" ? null : (
+                  <LoadingButton
+                    className="btn-gold"
+                    style={{ width: "100%", borderRadius: 999 }}
+                    onClick={() => setStartFor({ id: table.id, name: table.name })}
+                  >
+                    {t.table.start}
+                  </LoadingButton>
+                )
+              }
+            >
+              {playing && calc ? (
+                <>
+                  <div className="snooker-table__timer">{formatDuration(calc.durationMs)}</div>
+                  <div className="snooker-table__sub">{table.name}</div>
+                  {table.customer ? <div className="snooker-table__sub">{table.customer}</div> : null}
+                  <div className="snooker-table__bill">
+                    {money(calc.automaticAmount + (table.extrasTotal || 0), data.currency)}
                   </div>
-                  <ActionButtons table={table} />
-                </div>
+                </>
               ) : (
-                <div className="mt-4">
-                  <ActionButtons table={table} />
-                </div>
+                <div className="snooker-table__label">{table.name}</div>
               )}
-            </div>
+            </SnookerTableCard>
           );
         })}
       </div>
 
-      <div className="table-wrap mb-6 hidden md:block">
-        <table className="data">
-          <thead>
-            <tr>
-              <th>{t.table.table}</th>
-              <th>{t.table.status}</th>
-              <th>{t.table.customer}</th>
-              <th>{t.table.startTime}</th>
-              <th>{t.table.duration}</th>
-              <th>{t.table.rate}</th>
-              <th>{t.table.currentBill}</th>
-              <th>{t.table.action}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data?.tables.map((table) => {
-              const playing = !!table.sessionId && table.startTime;
-              const calc = tableCalc(table);
-              return (
-                <tr key={table.id}>
-                  <td>{table.name}</td>
-                  <td>{statusLabel(table)}</td>
-                  <td>{table.customer ?? "—"}</td>
-                  <td>{table.startTime ? format(new Date(table.startTime), "hh:mm a") : "—"}</td>
-                  <td className="font-mono">{calc ? formatDuration(calc.durationMs) : "—"}</td>
-                  <td>{money(table.hourlyRate, data.currency)}{t.table.perHour}</td>
-                  <td>{money((calc?.automaticAmount ?? 0) + (table.extrasTotal || 0), data.currency)}</td>
-                  <td><ActionButtons table={table} /></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {data ? (
+        <div className="snooker-floor-stats">
+          <div>
+            <div className="snooker-floor-stats__value">
+              {data.kpis.playing ?? 0}/{data.kpis.totalTables ?? data.tables.length}
+            </div>
+            <div className="snooker-floor-stats__label">{t.dashboard.playing}</div>
+          </div>
+          <div>
+            <div className="snooker-floor-stats__value">
+              {money(data.kpis.todayRevenue ?? 0, data.currency)}
+            </div>
+            <div className="snooker-floor-stats__label">{t.dashboard.todayRevenue}</div>
+          </div>
+          <div>
+            <div className="snooker-floor-stats__value">{data.kpis.todayCustomers ?? 0}</div>
+            <div className="snooker-floor-stats__label">{t.reports.totalCustomers}</div>
+          </div>
+        </div>
+      ) : null}
 
       {isAdmin ? (
         <div className="grid lg:grid-cols-2 gap-4 mb-6">

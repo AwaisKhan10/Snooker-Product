@@ -72,6 +72,8 @@ export const ur: Dictionary = {
     paused: "رکا ہوا",
     available: "دستیاب",
     playing: "چل رہی",
+    inPlay: "چل رہی",
+    endGame: "گیم بند کریں",
     maintenance: "مرمت",
     hourlyRate: "فی گھنٹہ ریٹ",
     type: "قسم",
