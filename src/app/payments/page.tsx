@@ -114,6 +114,11 @@ export default function PaymentsPage() {
     [visiblePayments],
   );
 
+  const pendingTotal = useMemo(
+    () => pending.reduce((sum, p) => sum + Number(p.pendingAmount || 0), 0),
+    [pending],
+  );
+
   const editSession = editFor?.session ?? null;
   const editExtras = useMemo(
     () => (editSession?.sales ?? []).reduce((sum, line) => sum + Number(line.total || 0), 0),
@@ -152,6 +157,50 @@ export default function PaymentsPage() {
         </LoadingButton>
       </div>
 
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.collectedTotal}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1 text-[#d4af37]">{money(collectedTotal)}</div>
+        </div>
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.pendingTotal}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1">{money(pendingTotal)}</div>
+        </div>
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.pendingCount}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1">{pending.length}</div>
+        </div>
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.paymentCount}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1">{visiblePayments.length}</div>
+        </div>
+      </div>
+
+      <h2 className="font-semibold mb-3">
+        {isAdmin ? t.payment.byMethod : t.payment.myCollections}
+      </h2>
+      <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
+        {byMethod.map(([method, total]) => (
+          <div key={method} className="kpi">
+            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+              {methodLabel(t, method)}
+            </div>
+            <div className="text-xl font-bold mt-1">{money(total)}</div>
+          </div>
+        ))}
+        {byMethod.length === 0 && (
+          <div className="kpi" style={{ color: "var(--muted)" }}>—</div>
+        )}
+      </div>
+
       <h2 className="font-semibold mb-3">{t.payment.debts}</h2>
       <div className="table-wrap mb-6">
         <table className="data">
@@ -187,25 +236,6 @@ export default function PaymentsPage() {
             )}
           </tbody>
         </table>
-      </div>
-
-      <h2 className="font-semibold mb-3">
-        {isAdmin ? t.payment.byMethod : t.payment.myCollections}
-      </h2>
-      <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
-        <div className="kpi">
-          <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.payment.collectedTotal}</div>
-          <div className="text-xl font-bold mt-1 text-[#d4af37]">{money(collectedTotal)}</div>
-        </div>
-        {byMethod.map(([method, total]) => (
-          <div key={method} className="kpi">
-            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{methodLabel(t, method)}</div>
-            <div className="text-xl font-bold mt-1">{money(total)}</div>
-          </div>
-        ))}
-        {byMethod.length === 0 && (
-          <div className="kpi" style={{ color: "var(--muted)" }}>—</div>
-        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">

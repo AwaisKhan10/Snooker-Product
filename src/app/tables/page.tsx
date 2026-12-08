@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/shell";
 import { FormDialog } from "@/components/form-dialog";
 import { StartModal } from "@/components/session-modals";
+import { SnookerTableCard, type SnookerTableTone } from "@/components/snooker-table-card";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
@@ -23,6 +24,7 @@ type Table = {
 };
 
 const emptyForm = { name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" };
+const TABLE_TONES: SnookerTableTone[] = ["green", "green", "blue", "green"];
 
 export default function TablesPage() {
   const { t } = useI18n();
@@ -106,6 +108,23 @@ export default function TablesPage() {
     }
   }
 
+  function tableNumber(tb: Table, index: number) {
+    const match = tb.name.match(/(\d+)/);
+    return match ? match[1]! : String(index + 1);
+  }
+
+  function tableTone(tb: Table, index: number): SnookerTableTone {
+    if (tb.status === "PLAYING") return "black";
+    if (tb.status === "MAINTENANCE") return "slate";
+    return TABLE_TONES[index % TABLE_TONES.length]!;
+  }
+
+  function statusLabel(status: string) {
+    if (status === "PLAYING") return t.table.inPlay;
+    if (status === "MAINTENANCE") return t.table.maintenance;
+    return t.table.available;
+  }
+
   return (
     <AppShell>
       <div className="page-head">
@@ -116,43 +135,55 @@ export default function TablesPage() {
       </div>
       {error && !dialogOpen ? <p className="mb-4 text-sm text-[#c8102e]">{error}</p> : null}
 
-      <div className="table-wrap">
-        <table className="data">
-          <thead>
-            <tr>
-              <th>{t.table.name}</th>
-              <th>{t.table.type}</th>
-              <th>{t.table.hourlyRate}</th>
-              <th>{t.table.status}</th>
-              <th className="hidden sm:table-cell">{t.table.notes}</th>
-              <th>{t.common.actions}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tables.map((tb) => (
-              <tr key={tb.id}>
-                <td>{tb.name}</td>
-                <td>{tb.type}</td>
-                <td>{money(tb.hourlyRate, currency)}{t.table.perHour}</td>
-                <td>{tb.status}</td>
-                <td className="hidden sm:table-cell">{tb.notes ?? "—"}</td>
-                <td>
-                  <div className="flex flex-wrap gap-2">
-                    {tb.status === "AVAILABLE" && (
-                      <LoadingButton className="btn-gold" onClick={() => setStartFor(tb)}>{t.table.start}</LoadingButton>
-                    )}
-                    {isAdmin && (
-                      <>
-                        <LoadingButton className="btn-ghost" onClick={() => openEdit(tb)}>{t.common.edit}</LoadingButton>
-                        <LoadingButton className="btn-danger" loading={deletingId === tb.id} onClick={() => removeTable(tb.id)}>{t.common.delete}</LoadingButton>
-                      </>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="snooker-floor mb-6">
+        {tables.map((tb, index) => (
+          <SnookerTableCard
+            key={tb.id}
+            number={tableNumber(tb, index)}
+            name={tb.name}
+            tone={tableTone(tb, index)}
+            status={
+              tb.status === "PLAYING" ? (
+                <span className="snooker-badge snooker-badge--live">
+                  <span className="snooker-badge__dot" />
+                  {statusLabel(tb.status)}
+                </span>
+              ) : (
+                <span className="snooker-badge">{statusLabel(tb.status)}</span>
+              )
+            }
+            footer={
+              <div className="snooker-table__actions">
+                {tb.status === "AVAILABLE" ? (
+                  <LoadingButton className="btn-gold" onClick={() => setStartFor(tb)}>
+                    {t.table.start}
+                  </LoadingButton>
+                ) : null}
+                {isAdmin ? (
+                  <>
+                    <LoadingButton className="btn-ghost" onClick={() => openEdit(tb)}>
+                      {t.common.edit}
+                    </LoadingButton>
+                    <LoadingButton
+                      className="btn-danger"
+                      loading={deletingId === tb.id}
+                      onClick={() => removeTable(tb.id)}
+                    >
+                      {t.common.delete}
+                    </LoadingButton>
+                  </>
+                ) : null}
+              </div>
+            }
+          >
+            <div className="snooker-table__label">{tb.name}</div>
+            <div className="snooker-table__sub">{tb.type}</div>
+            <div className="snooker-table__bill">
+              {money(tb.hourlyRate, currency)}{t.table.perHour}
+            </div>
+            {tb.notes ? <div className="snooker-table__sub">{tb.notes}</div> : null}
+          </SnookerTableCard>
+        ))}
       </div>
 
       <FormDialog

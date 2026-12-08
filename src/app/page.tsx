@@ -1,20 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/shell";
-import { MoneyChart } from "@/components/charts";
 import { ManualSessionModal, StartModal, StopModal } from "@/components/session-modals";
 import { SessionProductsModal } from "@/components/session-products-modal";
 import { Receipt } from "@/components/receipt";
-import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
 import { SnookerTableCard, type SnookerTableTone } from "@/components/snooker-table-card";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
-import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
-import type { DatePreset } from "@/lib/dates";
 import { money } from "@/lib/format";
 
 const TABLE_TONES: SnookerTableTone[] = ["green", "green", "blue", "green"];
@@ -36,39 +32,14 @@ type Dash = {
     pausedAt: string | null;
     pausedMs: number;
   }>;
-  recent: Array<{
-    id: string;
-    startTime: string;
-    endTime: string;
-    durationMs: number;
-    automaticAmount: number;
-    finalAmount: number;
-    paymentStatus: string;
-    customer?: { name: string } | null;
-    table: { name: string };
-  }>;
-  debts: Array<{
-    id: string;
-    pendingAmount: number;
-    finalAmount: number;
-    paidAmount: number;
-    paymentStatus: string;
-    endTime?: string | null;
-    customer?: { name: string } | null;
-    table?: { name: string } | null;
-  }>;
-  charts: { revenue: Array<{ date: string; value: number }>; customers: Array<{ date: string; value: number }> };
   currency: string;
   billingMethod: BillingMethod;
   clubName: string;
-  preset?: DatePreset;
 };
 
 export default function DashboardPage() {
   const { t } = useI18n();
   const toast = useToast();
-  const { isAdmin } = useMe();
-  const [preset, setPreset] = useState<DatePreset>("today");
   const [data, setData] = useState<Dash | null>(null);
   const [now, setNow] = useState(new Date());
   const [startFor, setStartFor] = useState<{ id: string; name: string } | null>(null);
@@ -94,7 +65,7 @@ export default function DashboardPage() {
   async function load(showSpinner = false) {
     if (showSpinner) setLoadingDash(true);
     try {
-      const d = await api<Dash>(`/api/dashboard?preset=${preset}`);
+      const d = await api<Dash>(`/api/dashboard?preset=today`);
       setData(d);
     } finally {
       setLoadingDash(false);
@@ -112,49 +83,11 @@ export default function DashboardPage() {
       clearInterval(tick);
       window.removeEventListener("psl-sync", onSync);
     };
-  }, [preset]);
-
-  const kpis = useMemo(() => {
-    if (!data) return [];
-    const k = data.kpis;
-    const pendingLabel = `${k.todayPendingCount ?? k.pendingCount ?? k.unpaidCount} · ${money(k.todayPendingAmount ?? k.pendingAmount ?? k.unpaidAmount ?? 0, data.currency)}`;
-    const qarzaLabel = `${k.qarzaCount ?? 0} · ${money(k.qarzaAmount ?? 0, data.currency)}`;
-    // Cashier + owner both see today's revenue (owner can take hisaab from cashier)
-    const revenueBlock: Array<[string, string | number]> = [
-      [t.dashboard.todayRevenue, money(k.todayRevenue, data.currency)],
-      [t.reports.snookerRevenue, money(k.snookerRevenue ?? 0, data.currency)],
-      [t.reports.productRevenue, money(k.productRevenue ?? 0, data.currency)],
-    ];
-    const floor = [
-      ...revenueBlock,
-      [t.dashboard.totalTables, k.totalTables],
-      [t.dashboard.available, k.available],
-      [t.dashboard.maintenance, k.maintenance ?? 0],
-      [t.dashboard.playing, k.playing],
-      [t.dashboard.todayPending, pendingLabel],
-      [t.dashboard.qarzaTotal, qarzaLabel],
-      [t.reports.totalSessions, k.todaySessions],
-      [t.reports.totalCustomers, k.todayCustomers],
-    ] as Array<[string, string | number]>;
-    if (!isAdmin) return floor;
-    return [
-      ...revenueBlock,
-      [t.reports.profit, money(k.todayProfit, data.currency)],
-      [t.reports.totalCustomers, k.todayCustomers],
-      [t.reports.totalSessions, k.todaySessions],
-      [t.dashboard.totalTables, k.totalTables],
-      [t.dashboard.available, k.available],
-      [t.dashboard.maintenance, k.maintenance ?? 0],
-      [t.dashboard.playing, k.playing],
-      [t.dashboard.todayPending, pendingLabel],
-      [t.dashboard.qarzaTotal, qarzaLabel],
-    ];
-  }, [data, t, isAdmin]);
+  }, []);
 
   function tableCalc(table: Dash["tables"][number]) {
     if (!data || !table.startTime || !table.sessionId) return null;
     const paused = table.sessionStatus === "PAUSED";
-    // Stop freezes the clock at pausedAt (same as pause)
     const freezeAt = paused
       ? new Date(
           table.pausedAt
@@ -217,39 +150,22 @@ export default function DashboardPage() {
     }
   }
 
+  const playingCount = data?.tables.filter((tb) => tb.sessionId && tb.startTime).length ?? 0;
+  const availableCount = data?.tables.filter((tb) => tb.status === "AVAILABLE").length ?? 0;
+
   return (
     <AppShell>
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.dashboard.title}</h1>
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <LoadingButton className="btn-gold" onClick={() => setAddPaymentOpen(true)}>
-            {t.session.addPayment}
-          </LoadingButton>
-          {isAdmin ? (
-            <>
-              <span className="text-sm shrink-0" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
-              <PeriodSelect
-                value={preset}
-                onChange={setPreset}
-                options={["today", "week", "month", "year"]}
-              />
-            </>
-          ) : null}
-        </div>
+        <LoadingButton className="btn-gold" onClick={() => setAddPaymentOpen(true)}>
+          {t.session.addPayment}
+        </LoadingButton>
       </div>
+
       {loadingDash && !data ? (
         <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>{t.common.loading}</p>
       ) : null}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
-        {kpis.map(([label, value]) => (
-          <div key={String(label)} className="kpi">
-            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>{label}</div>
-            <div className="text-lg sm:text-2xl font-bold mt-1">{value}</div>
-          </div>
-        ))}
-      </div>
 
-      <h2 className="text-lg font-semibold mb-3">{t.dashboard.tableStatus}</h2>
       <div className="snooker-floor">
         {data?.tables.map((table, index) => {
           const playing = !!table.sessionId && table.startTime;
@@ -332,124 +248,22 @@ export default function DashboardPage() {
         <div className="snooker-floor-stats">
           <div>
             <div className="snooker-floor-stats__value">
-              {data.kpis.playing ?? 0}/{data.kpis.totalTables ?? data.tables.length}
+              {playingCount}/{data.tables.length}
             </div>
             <div className="snooker-floor-stats__label">{t.dashboard.playing}</div>
           </div>
           <div>
-            <div className="snooker-floor-stats__value">
-              {money(data.kpis.todayRevenue ?? 0, data.currency)}
-            </div>
-            <div className="snooker-floor-stats__label">{t.dashboard.todayRevenue}</div>
+            <div className="snooker-floor-stats__value">{availableCount}</div>
+            <div className="snooker-floor-stats__label">{t.dashboard.available}</div>
           </div>
           <div>
-            <div className="snooker-floor-stats__value">{data.kpis.todayCustomers ?? 0}</div>
-            <div className="snooker-floor-stats__label">{t.reports.totalCustomers}</div>
+            <div className="snooker-floor-stats__value">
+              {data.tables.filter((tb) => tb.status === "MAINTENANCE").length}
+            </div>
+            <div className="snooker-floor-stats__label">{t.dashboard.maintenance}</div>
           </div>
         </div>
       ) : null}
-
-      {isAdmin ? (
-        <div className="grid lg:grid-cols-2 gap-4 mb-6">
-          <div className="kpi">
-            <h3 className="mb-3 font-semibold">{t.dashboard.revenueGraph}</h3>
-            <MoneyChart data={data?.charts.revenue ?? []} />
-          </div>
-          <div className="kpi">
-            <h3 className="mb-3 font-semibold">{t.dashboard.customerGraph}</h3>
-            <MoneyChart data={data?.charts.customers ?? []} color="#148a4a" />
-          </div>
-        </div>
-      ) : null}
-
-      <div className="kpi mb-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 className="font-semibold">{t.payment.pendingTitle}</h3>
-          <a className="text-sm underline" href="/pending" style={{ color: "var(--muted)" }}>
-            {t.nav.pending}
-          </a>
-        </div>
-        <div className="table-wrap">
-          <table className="data">
-            <thead>
-              <tr>
-                <th>{t.table.customer}</th>
-                <th>{t.table.table}</th>
-                <th>{t.session.remaining}</th>
-                <th>{t.session.paymentStatus}</th>
-                {isAdmin ? <th></th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.debts ?? []).map((d) => (
-                <tr key={d.id}>
-                  <td>{d.customer?.name ?? "Walk-in"}</td>
-                  <td>{d.table?.name ?? "—"}</td>
-                  <td>{money(d.pendingAmount, data!.currency)}</td>
-                  <td>{d.paymentStatus}</td>
-                  {isAdmin ? (
-                    <td>
-                      <LoadingButton
-                        className="btn-felt !min-h-8 text-xs"
-                        loading={busyId === d.id}
-                        onClick={async () => {
-                          if (!confirm(t.payment.confirmMoveQarza)) return;
-                          setBusyId(d.id);
-                          try {
-                            await api("/api/sessions", {
-                              method: "POST",
-                              body: JSON.stringify({ action: "moveToQarza", sessionId: d.id }),
-                            });
-                            toast(t.payment.movedToQarza);
-                            load();
-                          } catch (e) {
-                            toast(e instanceof Error ? e.message : t.common.failed);
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                      >
-                        {t.dashboard.moveToQarza}
-                      </LoadingButton>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-              {(data?.debts?.length ?? 0) === 0 && (
-                <tr>
-                  <td colSpan={isAdmin ? 5 : 4} style={{ color: "var(--muted)" }}>—</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="kpi">
-        <h3 className="mb-3 font-semibold">{t.dashboard.recent}</h3>
-        <div className="table-wrap">
-          <table className="data">
-            <thead>
-              <tr>
-                <th>{t.table.table}</th>
-                <th>{t.table.customer}</th>
-                <th>{t.session.final}</th>
-                <th>{t.session.paymentStatus}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data?.recent.map((s) => (
-                <tr key={s.id}>
-                  <td>{s.table.name}</td>
-                  <td>{s.customer?.name ?? "Walk-in"}</td>
-                  <td>{money(s.finalAmount, data.currency)}</td>
-                  <td>{s.paymentStatus}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
 
       <StartModal
         open={!!startFor}

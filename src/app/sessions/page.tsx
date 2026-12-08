@@ -83,63 +83,77 @@ export default function ActiveSessionsPage() {
 
   return (
     <AppShell>
-      <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl mb-5">{t.nav.activeSessions}</h1>
-      <div className="table-wrap">
-        <table className="data">
-          <thead>
-            <tr>
-              <th>{t.table.table}</th>
-              <th>{t.table.customer}</th>
-              <th>{t.table.status}</th>
-              <th>{t.table.startTime}</th>
-              <th>{t.table.duration}</th>
-              <th>{t.table.currentBill}</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {sessions.map((s) => {
-              const paused = s.status === "PAUSED";
-              const calc = calculateBill(
-                new Date(s.startTime),
-                now,
-                s.hourlyRate,
-                method,
-                s.pausedMs ?? 0,
-                paused && s.pausedAt ? new Date(s.pausedAt) : null,
-              );
-              const extras = s.sales.reduce((a, x) => a + x.total, 0);
-              return (
-                <tr key={s.id}>
-                  <td>{s.table.name}</td>
-                  <td>{s.customer?.name ?? t.session.walkIn}</td>
-                  <td>{paused ? t.table.paused : t.table.playing}</td>
-                  <td>{format(new Date(s.startTime), "hh:mm a")}</td>
-                  <td className="font-mono">{formatDuration(calc.durationMs)}</td>
-                  <td>{money(calc.automaticAmount + extras, currency)}</td>
-                  <td>
-                    <div className="flex flex-wrap gap-2">
-                      <LoadingButton className="btn-felt" onClick={() => setProductsFor(s)}>
-                        {t.session.addProducts}
-                      </LoadingButton>
-                      {paused ? (
-                        <LoadingButton className="btn-felt" loading={busyId === s.id} onClick={() => resume(s)}>
-                          {t.table.resume}
-                        </LoadingButton>
-                      ) : (
-                        <LoadingButton className="btn-danger" loading={busyId === s.id} onClick={() => pause(s)}>
-                          {t.table.stop}
-                        </LoadingButton>
-                      )}
-                      <LoadingButton className="btn-gold" onClick={() => setStop(s)}>{t.table.closeBill}</LoadingButton>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="page-head flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.nav.activeSessions}</h1>
+        <div className="text-sm" style={{ color: "var(--muted)" }}>
+          {sessions.length} {t.table.playing.toLowerCase()}
+        </div>
       </div>
+
+      {sessions.length === 0 ? (
+        <div className="kpi text-center py-12" style={{ color: "var(--muted)" }}>
+          {t.common.noData}
+        </div>
+      ) : (
+        <div className="session-live-grid">
+          {sessions.map((s) => {
+            const paused = s.status === "PAUSED";
+            const calc = calculateBill(
+              new Date(s.startTime),
+              now,
+              s.hourlyRate,
+              method,
+              s.pausedMs ?? 0,
+              paused && s.pausedAt ? new Date(s.pausedAt) : null,
+            );
+            const extras = s.sales.reduce((a, x) => a + x.total, 0);
+            const busy = busyId === s.id;
+            return (
+              <article key={s.id} className={`session-live-card${paused ? " session-live-card--paused" : ""}`}>
+                <div className="session-live-card__top">
+                  <div>
+                    <div className="session-live-card__table">{s.table.name}</div>
+                    <div className="session-live-card__customer">
+                      {s.customer?.name ?? t.session.walkIn}
+                    </div>
+                  </div>
+                  <span className={`snooker-badge${paused ? "" : " snooker-badge--live"}`}>
+                    {!paused ? <span className="snooker-badge__dot" /> : null}
+                    {paused ? t.table.paused : t.table.inPlay}
+                  </span>
+                </div>
+
+                <div className="session-live-card__timer">{formatDuration(calc.durationMs)}</div>
+                <div className="session-live-card__meta">
+                  <span>{t.table.startTime}: {format(new Date(s.startTime), "hh:mm a")}</span>
+                  <span className="session-live-card__bill">
+                    {money(calc.automaticAmount + extras, currency)}
+                  </span>
+                </div>
+
+                <div className="session-live-card__actions">
+                  <LoadingButton className="btn-felt" onClick={() => setProductsFor(s)}>
+                    {t.session.addProducts}
+                  </LoadingButton>
+                  {paused ? (
+                    <LoadingButton className="btn-felt" loading={busy} onClick={() => resume(s)}>
+                      {t.table.resume}
+                    </LoadingButton>
+                  ) : (
+                    <LoadingButton className="btn-ghost" loading={busy} onClick={() => pause(s)}>
+                      {t.table.stop}
+                    </LoadingButton>
+                  )}
+                  <button type="button" className="btn-end-game" onClick={() => setStop(s)}>
+                    {t.table.endGame}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
       <StopModal
         open={!!stop}
         session={stop}
