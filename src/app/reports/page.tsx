@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { format } from "date-fns";
+import { endOfDay, format, startOfDay } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { MoneyChart } from "@/components/charts";
 import { SelectField } from "@/components/select-field";
@@ -13,7 +13,7 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
-import type { DatePreset } from "@/lib/dates";
+import { toDateTimeLocalValue, type DatePreset, type WeekdayKey } from "@/lib/dates";
 import { downloadXlsx } from "@/lib/excel";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { useToast } from "@/components/toast";
@@ -38,6 +38,7 @@ type Report = {
     returning: number;
   };
   daily: Array<{ date: string; value: number }>;
+  byWeekday?: Array<{ day: WeekdayKey; amount: number; payments: number; sessions: number }>;
   tables: Array<{ name: string; sessions: number; hours: number; revenue: number }>;
   peak: Array<{ label: string; count: number; band: string }>;
   paymentByMethod: Array<{ method: string; amount: number }>;
@@ -100,27 +101,57 @@ function ReportsInner() {
   const { isAdmin, loading } = useMe();
   const search = useSearchParams();
   const [preset, setPreset] = useState<DatePreset>((search.get("preset") as DatePreset) || "today");
+  const [fromLocal, setFromLocal] = useState(() => toDateTimeLocalValue(startOfDay(new Date())));
+  const [toLocal, setToLocal] = useState(() => toDateTimeLocalValue(new Date()));
   const [report, setReport] = useState<Report | null>(null);
   const [methodFilter, setMethodFilter] = useState("");
   const [q, setQ] = useState("");
   const [loadingReport, setLoadingReport] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [weekdayFilter, setWeekdayFilter] = useState<WeekdayKey | "">("");
 
   useEffect(() => {
     const p = search.get("preset") as DatePreset | null;
     if (p) setPreset(p);
   }, [search]);
 
-  async function load() {
+  async function load(
+    activePreset = preset,
+    fromVal = fromLocal,
+    toVal = toLocal,
+  ) {
     setLoadingReport(true);
     try {
-      const d = await api<Report>(`/api/reports?preset=${preset}`);
+      const params = new URLSearchParams({ preset: activePreset });
+      if (activePreset === "custom") {
+        params.set("from", new Date(fromVal).toISOString());
+        params.set("to", new Date(toVal).toISOString());
+      }
+      const d = await api<Report>(`/api/reports?${params.toString()}`);
       setReport(d);
     } finally {
       setLoadingReport(false);
     }
   }
-  useEffect(() => { if (isAdmin) load(); }, [preset, isAdmin]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (preset === "custom") return;
+    load(preset);
+  }, [preset, isAdmin]);
+
+  function onPresetChange(next: DatePreset) {
+    setWeekdayFilter("");
+    setPreset(next);
+    if (next === "custom") {
+      const from = toDateTimeLocalValue(startOfDay(new Date()));
+      const to = toDateTimeLocalValue(endOfDay(new Date()));
+      setFromLocal(from);
+      setToLocal(to);
+      load("custom", from, to);
+    }
+  }
+
+  const weekdayLabel = (day: WeekdayKey) => t.reports[day];
 
   const filteredMethods = useMemo(() => {
     const rows = report?.paymentByMethod ?? [];
@@ -133,6 +164,20 @@ function ReportsInner() {
     const needle = q.trim().toLowerCase();
     return rows.filter((r) => {
       if (methodFilter && r.method !== methodFilter) return false;
+      if (weekdayFilter) {
+        const day = new Date(r.createdAt).getDay();
+        const monFirst = day === 0 ? 6 : day - 1;
+        const keys: WeekdayKey[] = [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday",
+        ];
+        if (keys[monFirst] !== weekdayFilter) return false;
+      }
       if (!needle) return true;
       const hay = [
         r.customer?.name ?? "walk-in",
@@ -146,7 +191,17 @@ function ReportsInner() {
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [report, methodFilter, q, t]);
+  }, [report, methodFilter, weekdayFilter, q, t]);
+
+  const filteredPaymentsTotal = useMemo(
+    () => filteredPayments.reduce((s, p) => s + p.amount, 0),
+    [filteredPayments],
+  );
+
+  const maxWeekdayAmount = useMemo(() => {
+    const amounts = (report?.byWeekday ?? []).map((d) => d.amount);
+    return Math.max(1, ...amounts);
+  }, [report]);
 
   const filteredDebts = useMemo(() => {
     const rows = report?.debts ?? [];
@@ -197,6 +252,15 @@ function ReportsInner() {
     try {
       await downloadXlsx(`snooker-${preset}-report.xlsx`, [
         { name: "Daily", rows: report.daily },
+        {
+          name: "ByWeekday",
+          rows: (report.byWeekday ?? []).map((d) => ({
+            Day: weekdayLabel(d.day),
+            Amount: d.amount,
+            Payments: d.payments,
+            Sessions: d.sessions,
+          })),
+        },
         { name: "Tables", rows: report.tables },
         { name: "PaymentsByMethod", rows: report.paymentByMethod },
         {
@@ -255,12 +319,61 @@ function ReportsInner() {
           <span className="text-sm" style={{ color: "var(--muted)" }}>{t.reports.period}</span>
           <PeriodSelect
             value={preset}
-            onChange={setPreset}
-            options={["today", "week", "month", "year"]}
+            onChange={onPresetChange}
+            options={["today", "week", "month", "year", "custom"]}
           />
           {loadingReport ? <span className="btn-spinner" style={{ borderColor: "var(--muted)", borderRightColor: "transparent" }} /> : null}
           <LoadingButton className="btn-ghost" onClick={() => window.print()}>{t.reports.exportPdf}</LoadingButton>
           <LoadingButton className="btn-gold" loading={exporting} onClick={excel}>{t.reports.exportExcel}</LoadingButton>
+        </div>
+      </div>
+
+      {preset === "custom" ? (
+        <div className="report-range kpi mb-5">
+          <label className="grid gap-1 text-sm">
+            <span style={{ color: "var(--muted)" }}>{t.reports.fromTime}</span>
+            <input
+              className="input"
+              type="datetime-local"
+              value={fromLocal}
+              onChange={(e) => setFromLocal(e.target.value)}
+            />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span style={{ color: "var(--muted)" }}>{t.reports.toTime}</span>
+            <input
+              className="input"
+              type="datetime-local"
+              value={toLocal}
+              onChange={(e) => setToLocal(e.target.value)}
+            />
+          </label>
+          <LoadingButton
+            className="btn-gold report-range__apply"
+            loading={loadingReport}
+            onClick={() => load("custom", fromLocal, toLocal)}
+          >
+            {t.reports.applyRange}
+          </LoadingButton>
+        </div>
+      ) : null}
+
+      <div className="report-hero mb-5">
+        <div>
+          <div className="report-hero__label">{t.reports.collectedInRange}</div>
+          <div className="report-hero__value">{money(tot?.revenue ?? 0)}</div>
+        </div>
+        <div>
+          <div className="report-hero__label">{t.reports.paymentsInRange}</div>
+          <div className="report-hero__value">{report?.payments?.length ?? 0}</div>
+        </div>
+        <div>
+          <div className="report-hero__label">{t.reports.net}</div>
+          <div className="report-hero__value">{money(tot?.net ?? 0)}</div>
+        </div>
+        <div>
+          <div className="report-hero__label">{t.reports.profit}</div>
+          <div className="report-hero__value">{money(tot?.profit ?? 0)}</div>
         </div>
       </div>
 
@@ -283,11 +396,43 @@ function ReportsInner() {
           [t.reports.newCustomers, tot?.newCustomers],
           [t.reports.returning, tot?.returning],
         ].map(([label, value]) => (
-          <div key={String(label)} className="kpi">
-            <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{label}</div>
+          <div key={String(label)} className="kpi report-kpi">
+            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>{label}</div>
             <div className="text-xl font-bold mt-1">{value as string}</div>
           </div>
         ))}
+      </div>
+
+      <div className="kpi mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h3 className="font-semibold">{t.reports.byWeekday}</h3>
+          {weekdayFilter ? (
+            <button type="button" className="btn btn-ghost !min-h-8 text-xs" onClick={() => setWeekdayFilter("")}>
+              {t.common.close} · {weekdayLabel(weekdayFilter)}
+            </button>
+          ) : null}
+        </div>
+        <div className="weekday-grid">
+          {(report?.byWeekday ?? []).map((row) => {
+            const active = weekdayFilter === row.day;
+            const height = Math.max(8, Math.round((row.amount / maxWeekdayAmount) * 100));
+            return (
+              <button
+                key={row.day}
+                type="button"
+                className={`weekday-card${active ? " weekday-card--active" : ""}`}
+                onClick={() => setWeekdayFilter(active ? "" : row.day)}
+              >
+                <div className="weekday-card__bar" style={{ height: `${height}%` }} />
+                <div className="weekday-card__day">{weekdayLabel(row.day)}</div>
+                <div className="weekday-card__amount">{money(row.amount)}</div>
+                <div className="weekday-card__meta">
+                  {row.payments} · {row.sessions} {t.reports.totalSessions.toLowerCase()}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="kpi mb-6">
@@ -313,6 +458,7 @@ function ReportsInner() {
         </div>
         <div className="text-sm font-semibold mb-4">
           {methodFilter ? methodLabel(t, methodFilter) : t.payment.allMethods}: {money(filteredTotal)}
+          {weekdayFilter ? ` · ${weekdayLabel(weekdayFilter)}: ${money(filteredPaymentsTotal)}` : ""}
         </div>
 
         <h3 className="font-semibold mb-3">{t.payment.whoPaid}</h3>

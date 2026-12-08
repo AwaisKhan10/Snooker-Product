@@ -289,6 +289,7 @@ export default function DashboardPage() {
         }
         method={data?.billingMethod ?? "PER_MINUTE"}
         currency={data?.currency ?? "Rs."}
+        tableName={stopFor?.name}
         onClose={() => setStopFor(null)}
         onDone={(closed) => {
           load();

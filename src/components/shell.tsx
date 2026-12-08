@@ -22,6 +22,10 @@ import {
   Trash2,
   Menu,
   X,
+  IdCard,
+  QrCode,
+  LineChart,
+  FileBarChart,
 } from "lucide-react";
 import { useTheme } from "@/components/theme";
 import { useI18n } from "@/i18n/provider";
@@ -42,6 +46,10 @@ const links = [
   { href: "/pending", key: "pending", icon: Clock, admin: false },
   { href: "/qarza", key: "qarza", icon: HandCoins, admin: false },
   { href: "/customers", key: "customers", icon: Users, admin: false },
+  { href: "/memberships", key: "memberships", icon: IdCard, admin: false },
+  { href: "/memberships/scan", key: "scanMembership", icon: QrCode, admin: false, indent: true },
+  { href: "/memberships/analytics", key: "memberAnalytics", icon: LineChart, admin: true, indent: true },
+  { href: "/memberships/report", key: "memberReport", icon: FileBarChart, admin: true, indent: true },
   { href: "/products", key: "products", icon: ShoppingBag, admin: false },
   { href: "/history", key: "sessionHistory", icon: History, admin: true },
   { href: "/expenses", key: "expenses", icon: Receipt, admin: true },

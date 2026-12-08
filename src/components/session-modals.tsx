@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
+import { Check, Hash, X } from "lucide-react";
 import {
   applyAdjustments,
   calculateBill,
@@ -202,6 +203,7 @@ export function StopModal({
   session,
   method,
   currency,
+  tableName,
   onClose,
   onDone,
 }: {
@@ -209,6 +211,7 @@ export function StopModal({
   session: SessionLite | null;
   method: BillingMethod;
   currency: string;
+  tableName?: string;
   onClose: () => void;
   onDone: (closed: unknown) => void;
 }) {
@@ -372,53 +375,6 @@ export function StopModal({
     setPaid(next);
   }
 
-  async function close() {
-    if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
-      showSnack(remaining > 0 ? t.session.contactRequiredPending : t.session.contactRequired);
-      return;
-    }
-    const payNow = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
-    const left = Math.max(0, roundMoney(finalAmount - payNow));
-    if (left > 0) {
-      const ok = confirm(
-        t.session.confirmQarza
-          .replace("{paid}", money(payNow, currency))
-          .replace("{pending}", money(left, currency)),
-      );
-      if (!ok) return;
-    }
-    setBusy(true);
-    try {
-      const res = await api<{ session: unknown }>("/api/sessions", {
-        method: "POST",
-        body: JSON.stringify({
-          action: "close",
-          sessionId: session!.id,
-          discount,
-          paidAmount: payNow,
-          paymentMethod: payMethod,
-          adjustmentReason: reason,
-          customerName: closeCustomerName.trim() || undefined,
-          customerPhone: closeCustomerPhone.trim() || undefined,
-          debtBucket: left > 0 ? debtBucket : "NONE",
-        }),
-      });
-      toast(
-        left > 0
-          ? debtBucket === "QARZA"
-            ? t.session.sentToQarza
-            : t.session.sentToPending
-          : t.common.saved,
-      );
-      onDone(res.session);
-      onClose();
-    } catch (e) {
-      showSnack(e instanceof Error ? e.message : t.common.failed);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function nextGame() {
     if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
       showSnack(t.session.contactRequiredPending);
@@ -462,180 +418,251 @@ export function StopModal({
   }
 
   const canClose = hasCloseContact(closeCustomerName, closeCustomerPhone);
+  const gameSubtotal = applyAdjustments(calc.automaticAmount, discount, 0);
+  const playedMins = Math.max(0, Math.round(calc.durationMinutes));
+  const displayTable = tableName || session.customer?.name || t.session.walkIn;
+
+  async function closeWithPaid(payNowRaw: number, bucket: "PENDING" | "QARZA" | "NONE" = debtBucket) {
+    if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
+      showSnack(payNowRaw < finalAmount ? t.session.contactRequiredPending : t.session.contactRequired);
+      return;
+    }
+    const payNow = Math.max(0, Math.min(finalAmount, roundMoney(payNowRaw)));
+    const left = Math.max(0, roundMoney(finalAmount - payNow));
+    if (left > 0) {
+      const ok = confirm(
+        t.session.confirmQarza
+          .replace("{paid}", money(payNow, currency))
+          .replace("{pending}", money(left, currency)),
+      );
+      if (!ok) return;
+    }
+    setBusy(true);
+    try {
+      const res = await api<{ session: unknown }>("/api/sessions", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "close",
+          sessionId: session!.id,
+          discount,
+          paidAmount: payNow,
+          paymentMethod: payMethod,
+          adjustmentReason: reason,
+          customerName: closeCustomerName.trim() || undefined,
+          customerPhone: closeCustomerPhone.trim() || undefined,
+          debtBucket: left > 0 ? (bucket === "NONE" ? "PENDING" : bucket) : "NONE",
+        }),
+      });
+      toast(
+        left > 0
+          ? bucket === "QARZA"
+            ? t.session.sentToQarza
+            : t.session.sentToPending
+          : t.common.saved,
+      );
+      onDone(res.session);
+      onClose();
+    } catch (e) {
+      showSnack(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-xl font-bold mb-1">{t.session.stopSession}</h3>
-        <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>
-          {session.customer?.name ?? t.session.walkIn} · {format(new Date(session.startTime), "hh:mm a")} → {format(now, "hh:mm a")}
-          {isPaused ? ` · ${t.table.paused}` : ""}
-        </p>
-        <div className="grid sm:grid-cols-2 gap-3 mb-3">
-          <label className="grid gap-1 text-sm">
-            {t.customer.name}
-            <input
-              className="input"
-              value={closeCustomerName}
-              onChange={(e) => setCloseCustomerName(e.target.value)}
-              placeholder={t.session.walkIn}
-            />
-          </label>
-          <label className="grid gap-1 text-sm">
-            {t.customer.phone}
-            <input
-              className="input"
-              value={closeCustomerPhone}
-              onChange={(e) => setCloseCustomerPhone(e.target.value)}
-              placeholder="03xxxxxxxxx"
-            />
-          </label>
-        </div>
-        {!canClose ? (
-          <p className="mb-3 text-sm text-[#c8102e]">{t.session.contactHint}</p>
-        ) : null}
-        <div className="grid grid-cols-2 gap-3 mb-4 text-sm">
-          <div className="kpi">{t.table.duration}<div className="text-lg font-bold">{formatDuration(calc.durationMs)}</div></div>
-          <div className="kpi">{t.session.autoBill}<div className="text-lg font-bold">{money(calc.automaticAmount, currency)}</div></div>
-        </div>
-        <label className="grid gap-1 text-sm mb-3">
-          {t.session.discount}
-          <NumberField
-            min={0}
-            step="1"
-            placeholder="e.g. 50"
-            value={discount}
-            onChange={(n) => setDiscount(Math.max(0, n))}
-          />
-        </label>
-        <label className="grid gap-1 text-sm mb-3">
-          {t.session.reason}
-          <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Customer discount" />
-        </label>
-
-        <div className="mb-3">
-          <div className="text-sm mb-2 font-medium">{t.session.products}</div>
-          <div className="flex flex-wrap gap-2 mb-3">
-            {products.map((p) => (
-              <button key={p.id} type="button" className="btn btn-ghost" disabled={adding} onClick={() => addCatalogProduct(p)}>
-                {p.name} {money(p.price, currency)}
-              </button>
-            ))}
-          </div>
-
-          <div className="kpi grid gap-2 mb-3">
-            <div className="text-sm font-medium">{t.session.addManual}</div>
-            <div className="grid sm:grid-cols-[1fr_7rem_5rem_auto] gap-2">
-              <input
-                className="input"
-                placeholder={t.session.itemName}
-                value={manualName}
-                onChange={(e) => setManualName(e.target.value)}
-              />
-              <input
-                className="input"
-                type="text"
-                inputMode="decimal"
-                placeholder={t.session.itemPrice}
-                value={manualPrice}
-                onChange={(e) => setManualPrice(e.target.value)}
-              />
-              <NumberField
-                min={1}
-                emptyValue={1}
-                placeholder={t.session.qty}
-                value={manualQty}
-                onChange={(n) => setManualQty(Math.max(1, n))}
-              />
-              <LoadingButton className="btn-felt" loading={adding} disabled={!manualName.trim() || manualPrice === ""} onClick={addManualItem}>
-                {t.session.addItem}
-              </LoadingButton>
-            </div>
-          </div>
-
-          {sales.length > 0 && (
-            <div className="table-wrap mb-1">
-              <table className="data text-sm">
-                <thead>
-                  <tr>
-                    <th>{t.session.itemName}</th>
-                    <th>{t.session.qty}</th>
-                    <th>{t.session.itemPrice}</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sales.map((line, i) => (
-                    <tr key={line.id ?? `${line.product?.name}-${i}`}>
-                      <td>{line.product?.name ?? "Item"}</td>
-                      <td>{line.quantity ?? 1}</td>
-                      <td>{money(line.total, currency)}</td>
-                      <td>
-                        {line.id ? (
-                          <LoadingButton
-                            className="btn-ghost !min-h-8 !px-2 text-xs"
-                            loading={removingId === line.id}
-                            onClick={() => removeSale(line.id)}
-                          >
-                            {t.session.removeItem}
-                          </LoadingButton>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 mb-3 text-sm">
-          <div>{t.session.snookerCharges}: {money(calc.automaticAmount, currency)}</div>
-          <div>{t.session.products}: {money(extras, currency)}</div>
-        </div>
-
-        <div className="kpi grid gap-3 mb-3">
-          <div className="grid grid-cols-3 gap-2 text-center text-sm">
+    <div className="modal-backdrop stop-sheet-backdrop" onClick={onClose}>
+      <div className="stop-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <header className="stop-sheet__head">
+          <div className="stop-sheet__head-main">
+            <span className="stop-sheet__hash" aria-hidden>
+              <Hash size={16} />
+            </span>
             <div>
-              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.final}</div>
-              <div className="text-lg font-bold mt-1">{money(finalAmount, currency)}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.paid}</div>
-              <div className="text-lg font-bold mt-1">{money(Math.min(paid, finalAmount), currency)}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase" style={{ color: "var(--muted)" }}>{t.session.pendingQarza}</div>
-              <div className="text-lg font-bold mt-1 text-[#d4af37]">{money(remaining, currency)}</div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-ghost" onClick={() => setPaidAmount(finalAmount)}>
-              {t.session.payFull}
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => setPaidAmount(0)}>
-              {t.session.payNoneQarza}
-            </button>
-          </div>
-
-          <label className="grid gap-1 text-sm">
-            {t.session.paidNow}
-            <NumberField
-              min={0}
-              max={finalAmount}
-              value={paid}
-              onChange={(n) => setPaidAmount(n)}
-            />
-          </label>
-
-          {remaining > 0 ? (
-            <>
-              <p className="text-sm text-[#d4af37]">
-                {t.session.qarzaHint.replace("{amount}", money(remaining, currency))}
+              <h3 className="stop-sheet__title">{t.session.stopGame}</h3>
+              <p className="stop-sheet__subtitle">
+                {displayTable.toUpperCase()} · {money(session.hourlyRate, currency)}{t.table.perHour}
+                {isPaused ? ` · ${t.table.paused}` : ""}
               </p>
+            </div>
+          </div>
+          <button type="button" className="stop-sheet__close" onClick={onClose} aria-label={t.common.close}>
+            <X size={18} />
+          </button>
+        </header>
+
+        <div className="stop-sheet__scroll">
+          <div className="stop-sheet__timer-row">
+            <div>
+              <div className="stop-sheet__label">{t.session.sessionTime}</div>
+              <div className="stop-sheet__timer">{formatDuration(calc.durationMs)}</div>
+              <div className="stop-sheet__timer-meta">
+                {format(new Date(session.startTime), "hh:mm a")} → {format(now, "hh:mm a")}
+              </div>
+            </div>
+          </div>
+
+          <div className="stop-sheet__section-label">{t.session.gameBill}</div>
+          <div className="stop-card">
+            <div className="stop-row">
+              <span>{t.session.basePrice}</span>
+              <strong>{money(session.hourlyRate, currency)}{t.table.perHour}</strong>
+            </div>
+            <div className="stop-row">
+              <span>{t.session.playedMinutes}</span>
+              <strong>{playedMins} min</strong>
+            </div>
+            <div className="stop-row">
+              <span>{t.session.gameAmount}</span>
+              <strong>{money(calc.automaticAmount, currency)}</strong>
+            </div>
+            <div className="stop-row stop-row--input">
+              <span>{t.session.gameDiscount}</span>
+              <div className="stop-discount">
+                <NumberField
+                  min={0}
+                  step="1"
+                  className="input stop-discount__input"
+                  value={discount}
+                  onChange={(n) => setDiscount(Math.max(0, n))}
+                />
+                <span className="stop-discount__neg">- {money(discount, currency)}</span>
+              </div>
+            </div>
+            <label className="stop-notes">
+              <span className="stop-sheet__label">{t.session.reason}</span>
+              <input
+                className="input stop-sheet__field"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="—"
+              />
+            </label>
+            <div className="stop-row stop-row--total">
+              <span>{t.session.gameSubtotal}</span>
+              <strong>{money(gameSubtotal, currency)}</strong>
+            </div>
+          </div>
+
+          <div className="stop-sheet__section-label">{t.session.tabItems}</div>
+          <div className="stop-card">
+            {sales.length === 0 ? (
+              <p className="stop-empty">{t.common.noData}</p>
+            ) : (
+              sales.map((line, i) => (
+                <div key={line.id ?? `${line.product?.name}-${i}`} className="stop-row stop-row--item">
+                  <span className="stop-item-name">
+                    {line.product?.name ?? "Item"}
+                    <span className="stop-qty">x {line.quantity ?? 1}</span>
+                  </span>
+                  <span className="stop-item-right">
+                    <strong>{money(line.total, currency)}</strong>
+                    {line.id ? (
+                      <button
+                        type="button"
+                        className="stop-remove"
+                        disabled={removingId === line.id}
+                        onClick={() => removeSale(line.id)}
+                      >
+                        <X size={14} />
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+              ))
+            )}
+            <div className="stop-add-products">
+              <div className="flex flex-wrap gap-2">
+                {products.slice(0, 8).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="stop-chip"
+                    disabled={adding}
+                    onClick={() => addCatalogProduct(p)}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-[1fr_5.5rem_auto] gap-2 mt-2">
+                <input
+                  className="input stop-sheet__field"
+                  placeholder={t.session.itemName}
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                />
+                <input
+                  className="input stop-sheet__field"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={t.session.itemPrice}
+                  value={manualPrice}
+                  onChange={(e) => setManualPrice(e.target.value)}
+                />
+                <LoadingButton
+                  className="btn-felt !min-h-10"
+                  loading={adding}
+                  disabled={!manualName.trim() || manualPrice === ""}
+                  onClick={addManualItem}
+                >
+                  +
+                </LoadingButton>
+              </div>
+            </div>
+            <div className="stop-row stop-row--total">
+              <span>{t.session.tabSubtotal}</span>
+              <strong>{money(extras, currency)}</strong>
+            </div>
+          </div>
+
+          <div className="stop-card stop-card--due">
+            <span>{t.session.totalDue}</span>
+            <strong>{money(finalAmount, currency)}</strong>
+          </div>
+
+          <div className="stop-card grid gap-3">
+            <div className="grid sm:grid-cols-2 gap-2">
               <label className="grid gap-1 text-sm">
-                {t.session.placeRemainder}
+                <span className="stop-sheet__label">{t.customer.name}</span>
+                <input
+                  className="input stop-sheet__field"
+                  value={closeCustomerName}
+                  onChange={(e) => setCloseCustomerName(e.target.value)}
+                  placeholder={t.session.walkIn}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="stop-sheet__label">{t.customer.phone}</span>
+                <input
+                  className="input stop-sheet__field"
+                  value={closeCustomerPhone}
+                  onChange={(e) => setCloseCustomerPhone(e.target.value)}
+                  placeholder="03xxxxxxxxx"
+                />
+              </label>
+            </div>
+            {!canClose ? <p className="text-sm text-[#ff7b8a]">{t.session.contactHint}</p> : null}
+
+            <label className="grid gap-1 text-sm">
+              <span className="stop-sheet__label">{t.session.collectAmount}</span>
+              <div className="stop-collect">
+                <NumberField
+                  min={0}
+                  max={finalAmount}
+                  className="input stop-sheet__field"
+                  value={paid}
+                  onChange={(n) => setPaidAmount(n)}
+                />
+                <span className="stop-collect__cur">{currency}</span>
+                <button type="button" className="stop-max" onClick={() => setPaidAmount(finalAmount)}>
+                  {t.session.maxPay}
+                </button>
+              </div>
+            </label>
+
+            {remaining > 0 ? (
+              <label className="grid gap-1 text-sm">
+                <span className="stop-sheet__label">{t.session.placeRemainder}</span>
                 <SelectField
                   value={debtBucket}
                   onChange={(e) => setDebtBucket(e.target.value as "PENDING" | "QARZA")}
@@ -644,27 +671,34 @@ export function StopModal({
                   <option value="QARZA">{t.session.placeQarza}</option>
                 </SelectField>
               </label>
-            </>
-          ) : (
-            <p className="text-sm" style={{ color: "var(--muted)" }}>{t.session.fullyPaidHint}</p>
-          )}
+            ) : null}
 
-          {paid > 0 && <PaymentMethodSelect value={payMethod} onChange={setPayMethod} />}
+            {paid > 0 ? <PaymentMethodSelect value={payMethod} onChange={setPayMethod} /> : null}
+          </div>
         </div>
 
-        <p className="text-sm mb-3" style={{ color: "var(--muted)" }}>
-          {t.session.nextGameHint}
-        </p>
-
-        <div className="flex flex-wrap gap-2 justify-end">
-          <LoadingButton className="btn-ghost" onClick={onClose}>{t.session.cancel}</LoadingButton>
-          <LoadingButton className="btn-felt" loading={busy} disabled={!canClose} onClick={nextGame}>
+        <footer className="stop-sheet__footer">
+          <LoadingButton
+            className="stop-pay"
+            loading={busy}
+            disabled={!canClose}
+            onClick={() => closeWithPaid(paid >= finalAmount ? finalAmount : paid, debtBucket)}
+          >
+            <Check size={18} />
+            {t.session.payNow} · {money(Math.min(paid, finalAmount) || finalAmount, currency)}
+          </LoadingButton>
+          <button
+            type="button"
+            className="stop-pending-link"
+            disabled={busy || !canClose}
+            onClick={() => closeWithPaid(0, "PENDING")}
+          >
+            {t.session.savePending}
+          </button>
+          <LoadingButton className="btn-ghost stop-next" loading={busy} disabled={!canClose} onClick={nextGame}>
             {t.session.nextGame}
           </LoadingButton>
-          <LoadingButton className="btn-danger" loading={busy} disabled={!canClose} onClick={close}>
-            {remaining > 0 ? t.session.closeWithQarza : t.session.close}
-          </LoadingButton>
-        </div>
+        </footer>
       </div>
       <Snackbar snack={snack} onClose={() => setSnack(null)} />
     </div>

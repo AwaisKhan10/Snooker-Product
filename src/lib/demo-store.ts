@@ -5,7 +5,7 @@ import {
   roundMoney,
   type BillingMethod,
 } from "@/lib/billing";
-import { rangeFromPreset, type DatePreset } from "@/lib/dates";
+import { rangeFromPreset, weekdayKey, WEEKDAY_KEYS, type DatePreset } from "@/lib/dates";
 import { normalizePaymentMethod } from "@/lib/payments";
 
 export const DEMO_COOKIE = "sc_demo";
@@ -14,7 +14,34 @@ const STORE_KEY = "sc_demo_db";
 
 export type DemoUser = { id: string; name: string; email: string; role: "ADMIN" | "STAFF" };
 
-type Customer = { id: string; name: string; phone: string | null; notes: string | null; createdAt: string };
+type Customer = {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  notes: string | null;
+  dateOfBirth: string | null;
+  createdAt: string;
+  memberCode: string;
+  membershipPlan: string | null;
+  membershipAmount: number;
+  membershipStart: string | null;
+  membershipEnd: string | null;
+  membershipNotes: string | null;
+};
+type MembershipPlan = {
+  id: string;
+  name: string;
+  amount: number;
+  durationDays: number;
+  notes: string | null;
+};
+type CheckIn = {
+  id: string;
+  customerId: string;
+  at: string;
+  note: string | null;
+};
 type Table = {
   id: string;
   name: string;
@@ -172,7 +199,32 @@ type Store = {
   expenses: Expense[];
   logs: Log[];
   deletedHistory: DeletedRecord[];
+  membershipPlans: MembershipPlan[];
+  checkIns: CheckIn[];
 };
+
+function newMemberCode() {
+  return `PSL-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+}
+
+function membershipStatusOf(c: Customer, now = new Date()): "ACTIVE" | "EXPIRED" | "NONE" {
+  if (!c.membershipPlan || !c.membershipEnd) return "NONE";
+  const end = new Date(c.membershipEnd);
+  if (Number.isNaN(+end)) return "NONE";
+  return end.getTime() >= now.getTime() ? "ACTIVE" : "EXPIRED";
+}
+
+function ensureCustomerMembershipFields(c: Customer): Customer {
+  if (!c.memberCode) c.memberCode = newMemberCode();
+  if (c.email === undefined) c.email = null;
+  if (c.dateOfBirth === undefined) c.dateOfBirth = null;
+  if (c.membershipPlan === undefined) c.membershipPlan = null;
+  if (typeof c.membershipAmount !== "number") c.membershipAmount = 0;
+  if (c.membershipStart === undefined) c.membershipStart = null;
+  if (c.membershipEnd === undefined) c.membershipEnd = null;
+  if (c.membershipNotes === undefined) c.membershipNotes = null;
+  return c;
+}
 
 function nid(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -228,6 +280,12 @@ function seed(): Store {
     expenses: [],
     logs: [],
     deletedHistory: [],
+    membershipPlans: [
+      { id: "plan-silver", name: "Silver", amount: 3000, durationDays: 30, notes: null },
+      { id: "plan-gold", name: "Gold", amount: 8000, durationDays: 90, notes: "Lockers included" },
+      { id: "plan-platinum", name: "Platinum", amount: 15000, durationDays: 365, notes: "Priority tables" },
+    ],
+    checkIns: [],
   };
 }
 
@@ -236,6 +294,15 @@ let requestUser: DemoUser | null = null;
 
 function normalizeStore(store: Store): Store {
   if (!Array.isArray(store.deletedHistory)) store.deletedHistory = [];
+  if (!Array.isArray(store.checkIns)) store.checkIns = [];
+  if (!Array.isArray(store.membershipPlans) || store.membershipPlans.length === 0) {
+    store.membershipPlans = [
+      { id: "plan-silver", name: "Silver", amount: 3000, durationDays: 30, notes: null },
+      { id: "plan-gold", name: "Gold", amount: 8000, durationDays: 90, notes: "Lockers included" },
+      { id: "plan-platinum", name: "Platinum", amount: 15000, durationDays: 365, notes: "Priority tables" },
+    ];
+  }
+  for (const c of store.customers) ensureCustomerMembershipFields(c);
   for (const s of store.sessions) {
     if (typeof s.pausedMs !== "number") s.pausedMs = 0;
     if (s.pausedAt === undefined) s.pausedAt = null;
@@ -662,9 +729,14 @@ function dashboard(preset: DatePreset = "today") {
   };
 }
 
-function report(preset: DatePreset) {
+function report(preset: DatePreset, from?: Date, to?: Date) {
   const store = load();
-  const range = rangeFromPreset(preset);
+  const range = rangeFromPreset(preset, from, to);
+  if (range.to < range.from) {
+    const swap = range.from;
+    range.from = range.to;
+    range.to = swap;
+  }
   const sessions = store.sessions.filter((s) => {
     if (s.status !== "CLOSED") return false;
     const t = new Date(s.endTime ?? s.startTime);
@@ -690,6 +762,14 @@ function report(preset: DatePreset) {
     const key = new Date(s.endTime ?? s.startTime).toISOString().slice(0, 10);
     dayMap.set(key, (dayMap.get(key) ?? 0) + s.paidAmount);
   }
+  const byWeekdayMap = new Map(
+    WEEKDAY_KEYS.map((day) => [day, { day, amount: 0, payments: 0, sessions: 0 }]),
+  );
+  for (const s of sessions) {
+    const key = weekdayKey(new Date(s.endTime ?? s.startTime));
+    const row = byWeekdayMap.get(key)!;
+    row.sessions += 1;
+  }
   const peak = [
     { label: "12 PM – 3 PM", count: 0, band: "Low" },
     { label: "3 PM – 6 PM", count: 0, band: "Medium" },
@@ -714,6 +794,19 @@ function report(preset: DatePreset) {
     const d = new Date(p.createdAt);
     return d >= range.from && d <= range.to;
   });
+  const paymentDayMap = new Map<string, number>();
+  for (const p of paymentsInRange) {
+    const created = new Date(p.createdAt);
+    const weekKey = weekdayKey(created);
+    const row = byWeekdayMap.get(weekKey)!;
+    row.amount += p.amount;
+    row.payments += 1;
+    const dayKey = created.toISOString().slice(0, 10);
+    paymentDayMap.set(dayKey, (paymentDayMap.get(dayKey) ?? 0) + p.amount);
+  }
+  for (const [key, value] of paymentDayMap) {
+    dayMap.set(key, value);
+  }
   const revenue = paymentsInRange.reduce((s, p) => s + p.amount, 0);
   let snookerRevenue = 0;
   let productRevenue = 0;
@@ -764,7 +857,18 @@ function report(preset: DatePreset) {
       newCustomers,
       returning: Math.max(0, customerSet.size - newCustomers),
     },
-    daily: [...dayMap.entries()].map(([date, value]) => ({ date, value })),
+    daily: [...dayMap.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, value]) => ({ date, value })),
+    byWeekday: WEEKDAY_KEYS.map((day) => {
+      const row = byWeekdayMap.get(day)!;
+      return {
+        day,
+        amount: roundMoney(row.amount),
+        payments: row.payments,
+        sessions: row.sessions,
+      };
+    }),
     tables: [...tableStats.values()],
     peak,
     paymentByMethod: [...paymentByMethodMap.entries()]
@@ -806,14 +910,44 @@ function report(preset: DatePreset) {
 }
 
 function customerStats(customerId: string) {
-  const sessions = load().sessions.filter((s) => s.customerId === customerId && s.status === "CLOSED");
+  const store = load();
+  const sessions = store.sessions.filter((s) => s.customerId === customerId && s.status === "CLOSED");
   const last = sessions.sort((a, b) => +new Date(b.endTime ?? b.startTime) - +new Date(a.endTime ?? a.startTime))[0];
+  const totalSpent = sessions.reduce((s, x) => s + x.paidAmount, 0);
+  const checkIns = store.checkIns.filter((c) => c.customerId === customerId);
+  const lastCheckIn = checkIns.slice().sort((a, b) => +new Date(b.at) - +new Date(a.at))[0];
+  let gameSpend = 0;
+  let retailSpend = 0;
+  for (const s of sessions) {
+    const split = sessionRevenueSplit(s);
+    gameSpend += split.snookerCollected;
+    retailSpend += split.productCollected;
+  }
   return {
     totalSessions: sessions.length,
     totalMs: sessions.reduce((s, x) => s + x.durationMs, 0),
-    totalSpent: sessions.reduce((s, x) => s + x.paidAmount, 0),
+    totalSpent,
     pending: sessions.reduce((s, x) => s + x.pendingAmount, 0),
-    lastVisit: last?.endTime ?? last?.startTime ?? null,
+    lastVisit: lastCheckIn?.at ?? last?.endTime ?? last?.startTime ?? null,
+    checkIns: checkIns.length,
+    gameSpend: roundMoney(gameSpend),
+    retailSpend: roundMoney(retailSpend),
+    avgPerVisit: sessions.length ? roundMoney(totalSpent / sessions.length) : 0,
+  };
+}
+
+function memberCardPayload(c: Customer) {
+  const status = membershipStatusOf(c);
+  const end = c.membershipEnd ? new Date(c.membershipEnd) : null;
+  const daysLeft =
+    status === "ACTIVE" && end
+      ? Math.max(0, Math.ceil((end.getTime() - Date.now()) / 86_400_000))
+      : null;
+  return {
+    ...c,
+    membershipStatus: status,
+    daysLeft,
+    stats: customerStats(c.id),
   };
 }
 
@@ -951,13 +1085,21 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ customers });
   }
   if (path === "/api/customers" && method === "POST") {
-    const customer: Customer = {
+    const customer: Customer = ensureCustomerMembershipFields({
       id: nid("cus"),
       name: String(body.name || "Customer"),
       phone: body.phone ? String(body.phone) : null,
+      email: body.email ? String(body.email) : null,
       notes: body.notes ? String(body.notes) : null,
+      dateOfBirth: body.dateOfBirth ? String(body.dateOfBirth) : null,
       createdAt: iso(new Date()),
-    };
+      memberCode: newMemberCode(),
+      membershipPlan: null,
+      membershipAmount: 0,
+      membershipStart: null,
+      membershipEnd: null,
+      membershipNotes: null,
+    });
     store.customers.push(customer);
     persist();
     return ok({ customer });
@@ -967,6 +1109,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (user.role !== "ADMIN") return fail("Owner only");
     const customer = store.customers.find((c) => c.id === customerMatch[1]);
     if (!customer) return fail("Customer not found");
+    ensureCustomerMembershipFields(customer);
     if (body.name != null) {
       const name = String(body.name).trim();
       if (!name) return fail("Customer name is required");
@@ -975,8 +1118,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (body.phone !== undefined) {
       customer.phone = body.phone ? String(body.phone).trim() : null;
     }
+    if (body.email !== undefined) {
+      customer.email = body.email ? String(body.email).trim() : null;
+    }
     if (body.notes !== undefined) {
       customer.notes = body.notes ? String(body.notes) : null;
+    }
+    if (body.dateOfBirth !== undefined) {
+      customer.dateOfBirth = body.dateOfBirth ? String(body.dateOfBirth) : null;
     }
     log(`${user.name} updated customer ${customer.name}`);
     persist();
@@ -2013,11 +2162,335 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     persist();
     return ok({ ok: true, record });
   }
+  if (path === "/api/memberships/plans" && method === "GET") {
+    return ok({ plans: store.membershipPlans });
+  }
+
+  if (path === "/api/memberships" && method === "GET") {
+    const search = (q.get("q") || "").toLowerCase();
+    const members = store.customers
+      .map((c) => ensureCustomerMembershipFields(c))
+      .filter((c) => {
+        if (!search) return true;
+        return (
+          c.name.toLowerCase().includes(search) ||
+          (c.phone ?? "").includes(search) ||
+          (c.memberCode ?? "").toLowerCase().includes(search) ||
+          (c.membershipPlan ?? "").toLowerCase().includes(search)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((c) => memberCardPayload(c));
+    return ok({ members, plans: store.membershipPlans });
+  }
+
+  if (path === "/api/memberships" && method === "POST") {
+    if (user.role !== "ADMIN") return fail("Owner only");
+    const customer = store.customers.find((c) => c.id === String(body.customerId || ""));
+    if (!customer) return fail("Member not found");
+    ensureCustomerMembershipFields(customer);
+    const planName = String(body.planName || body.membershipPlan || "").trim();
+    if (!planName) return fail("Plan required");
+    const plan = store.membershipPlans.find((p) => p.name.toLowerCase() === planName.toLowerCase());
+    const start = body.start ? new Date(String(body.start)) : new Date();
+    const durationDays = Number(body.durationDays || plan?.durationDays || 30);
+    const end = body.end
+      ? new Date(String(body.end))
+      : new Date(start.getTime() + Math.max(1, durationDays) * 86_400_000);
+    customer.membershipPlan = plan?.name ?? planName;
+    customer.membershipAmount = Number(body.amount ?? plan?.amount ?? 0);
+    customer.membershipStart = iso(start);
+    customer.membershipEnd = iso(end);
+    customer.membershipNotes =
+      body.notes != null ? String(body.notes) : plan?.notes ?? customer.membershipNotes;
+    if (body.email !== undefined) customer.email = body.email ? String(body.email) : null;
+    if (body.dateOfBirth !== undefined) {
+      customer.dateOfBirth = body.dateOfBirth ? String(body.dateOfBirth) : null;
+    }
+    log(`${user.name} assigned ${customer.membershipPlan} membership to ${customer.name}`);
+    persist();
+    return ok({ member: memberCardPayload(customer) });
+  }
+
+  if (path === "/api/memberships/scan" && (method === "GET" || method === "POST")) {
+    const code = String((method === "GET" ? q.get("code") : body.code) || "")
+      .trim()
+      .toUpperCase();
+    if (!code) return fail("Member code required");
+    const customer = store.customers
+      .map((c) => ensureCustomerMembershipFields(c))
+      .find((c) => c.memberCode.toUpperCase() === code || c.id === code);
+    if (!customer) return fail("Membership not found");
+    return ok({ member: memberCardPayload(customer), valid: membershipStatusOf(customer) === "ACTIVE" });
+  }
+
+  if (path === "/api/memberships/checkin" && method === "POST") {
+    const code = String(body.code || "").trim().toUpperCase();
+    const customer = store.customers
+      .map((c) => ensureCustomerMembershipFields(c))
+      .find((c) =>
+        body.customerId
+          ? c.id === String(body.customerId)
+          : c.memberCode.toUpperCase() === code || c.id === code,
+      );
+    if (!customer) return fail("Member not found");
+    if (membershipStatusOf(customer) !== "ACTIVE") return fail("Membership is not active");
+    const checkIn: CheckIn = {
+      id: nid("cin"),
+      customerId: customer.id,
+      at: iso(new Date()),
+      note: body.note ? String(body.note) : null,
+    };
+    store.checkIns.unshift(checkIn);
+    log(`${user.name} checked in ${customer.name}`);
+    persist();
+    return ok({ checkIn, member: memberCardPayload(customer) });
+  }
+
+  if (path === "/api/memberships/analytics" && method === "GET") {
+    const preset = (q.get("preset") || "month") as DatePreset;
+    const fromRaw = q.get("from");
+    const toRaw = q.get("to");
+    const range = rangeFromPreset(
+      preset,
+      fromRaw ? new Date(fromRaw) : undefined,
+      toRaw ? new Date(toRaw) : undefined,
+    );
+    const now = new Date();
+    const members = store.customers.map((c) => ensureCustomerMembershipFields(c));
+    const activeMembers = members.filter((c) => membershipStatusOf(c, now) === "ACTIVE");
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const newThisMonth = members.filter((c) => new Date(c.createdAt) >= monthStart).length;
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+    const visitedToday = new Set(
+      store.checkIns
+        .filter((c) => new Date(c.at) >= todayStart)
+        .map((c) => c.customerId),
+    ).size;
+    const day30 = new Date(now.getTime() - 30 * 86_400_000);
+    const atRisk = members
+      .map((c) => {
+        const stats = customerStats(c.id);
+        const last = stats.lastVisit ? new Date(stats.lastVisit) : null;
+        const never = !last;
+        const stale = last ? last < day30 : true;
+        return { member: memberCardPayload(c), stats, never, stale };
+      })
+      .filter((x) => x.stale)
+      .slice(0, 20);
+    const topBySpend = members
+      .map((c) => ({ member: memberCardPayload(c), stats: customerStats(c.id) }))
+      .sort((a, b) => b.stats.totalSpent - a.stats.totalSpent)
+      .slice(0, 10);
+    const byWeekday = WEEKDAY_KEYS.map((day) => ({ day, checkIns: 0, amount: 0 }));
+    for (const cin of store.checkIns) {
+      const at = new Date(cin.at);
+      if (at < range.from || at > range.to) continue;
+      const row = byWeekday.find((d) => d.day === weekdayKey(at));
+      if (row) row.checkIns += 1;
+    }
+    for (const p of store.payments) {
+      const at = new Date(p.createdAt);
+      if (at < range.from || at > range.to) continue;
+      if (!p.customerId) continue;
+      const row = byWeekday.find((d) => d.day === weekdayKey(at));
+      if (row) row.amount += p.amount;
+    }
+    const dailyCheckIns = new Map<string, number>();
+    for (const cin of store.checkIns) {
+      const at = new Date(cin.at);
+      if (at < range.from || at > range.to) continue;
+      const key = at.toISOString().slice(0, 10);
+      dailyCheckIns.set(key, (dailyCheckIns.get(key) ?? 0) + 1);
+    }
+    return ok({
+      range,
+      kpis: {
+        activeMembers: activeMembers.length,
+        newThisMonth,
+        visitedToday,
+        atRisk: atRisk.length,
+        membersWithSpend: topBySpend.filter((t) => t.stats.totalSpent > 0).length,
+      },
+      topBySpend,
+      atRisk,
+      byWeekday: byWeekday.map((d) => ({ ...d, amount: roundMoney(d.amount) })),
+      dailyCheckIns: [...dailyCheckIns.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([date, value]) => ({ date, value })),
+    });
+  }
+
+  if (path === "/api/memberships/report" && method === "GET") {
+    const preset = (q.get("preset") || "today") as DatePreset;
+    const fromRaw = q.get("from");
+    const toRaw = q.get("to");
+    const range = rangeFromPreset(
+      preset,
+      fromRaw ? new Date(fromRaw) : undefined,
+      toRaw ? new Date(toRaw) : undefined,
+    );
+    if (range.to < range.from) {
+      const swap = range.from;
+      range.from = range.to;
+      range.to = swap;
+    }
+    const paymentsInRange = store.payments.filter((p) => {
+      const d = new Date(p.createdAt);
+      return d >= range.from && d <= range.to;
+    });
+    let games = 0;
+    let retail = 0;
+    for (const p of paymentsInRange) {
+      const session = p.sessionId ? store.sessions.find((s) => s.id === p.sessionId) : null;
+      if (session) {
+        const split = sessionRevenueSplit(session);
+        const sessionPaid = Math.max(1, session.paidAmount);
+        const share = p.amount / sessionPaid;
+        games += split.snookerCollected * share;
+        retail += split.productCollected * share;
+      } else {
+        games += p.amount;
+      }
+    }
+    const expenses = store.expenses
+      .filter((e) => {
+        const d = new Date(e.date);
+        return d >= range.from && d <= range.to;
+      })
+      .reduce((s, e) => s + e.amount, 0);
+    const byWeekday = WEEKDAY_KEYS.map((day) => ({
+      day,
+      amount: 0,
+      payments: 0,
+      checkIns: 0,
+    }));
+    for (const p of paymentsInRange) {
+      const row = byWeekday.find((d) => d.day === weekdayKey(new Date(p.createdAt)));
+      if (!row) continue;
+      row.amount += p.amount;
+      row.payments += 1;
+    }
+    for (const cin of store.checkIns) {
+      const at = new Date(cin.at);
+      if (at < range.from || at > range.to) continue;
+      const row = byWeekday.find((d) => d.day === weekdayKey(at));
+      if (row) row.checkIns += 1;
+    }
+    const hourBuckets = Array.from({ length: 24 }, (_, hour) => ({ hour, amount: 0, count: 0 }));
+    for (const p of paymentsInRange) {
+      const h = new Date(p.createdAt).getHours();
+      hourBuckets[h]!.amount += p.amount;
+      hourBuckets[h]!.count += 1;
+    }
+    return ok({
+      range,
+      totals: {
+        games: roundMoney(games),
+        retail: roundMoney(retail),
+        revenue: roundMoney(games + retail),
+        expenses: roundMoney(expenses),
+        profit: roundMoney(games + retail - expenses),
+        payments: paymentsInRange.length,
+        checkIns: store.checkIns.filter((c) => {
+          const d = new Date(c.at);
+          return d >= range.from && d <= range.to;
+        }).length,
+      },
+      byWeekday: byWeekday.map((d) => ({ ...d, amount: roundMoney(d.amount) })),
+      byHour: hourBuckets.map((h) => ({ ...h, amount: roundMoney(h.amount) })),
+      payments: paymentsInRange
+        .slice()
+        .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+        .map((p) => ({
+          id: p.id,
+          amount: p.amount,
+          method: normalizePaymentMethod(p.method),
+          createdAt: p.createdAt,
+          customer: customerById(p.customerId),
+          table: p.sessionId
+            ? tableById(store.sessions.find((s) => s.id === p.sessionId)?.tableId ?? "")
+            : null,
+        })),
+    });
+  }
+
+  const membershipMemberMatch = path.match(/^\/api\/memberships\/([^/]+)$/);
+  if (membershipMemberMatch && method === "GET") {
+    const id = membershipMemberMatch[1];
+    if (["plans", "scan", "checkin", "analytics", "report"].includes(id)) {
+      return fail("Not found");
+    }
+    const customer = store.customers.find((c) => c.id === id);
+    if (!customer) return fail("Member not found");
+    ensureCustomerMembershipFields(customer);
+    const stats = customerStats(customer.id);
+    const sessions = store.sessions
+      .filter((s) => s.customerId === id)
+      .slice()
+      .sort((a, b) => +new Date(b.startTime) - +new Date(a.startTime))
+      .slice(0, 30)
+      .map((s) => decorateSession(s));
+    const checkIns = store.checkIns
+      .filter((c) => c.customerId === id)
+      .slice()
+      .sort((a, b) => +new Date(b.at) - +new Date(a.at))
+      .slice(0, 40);
+    const monthly = new Map<string, { sessions: number; retail: number; total: number }>();
+    for (const s of store.sessions.filter((x) => x.customerId === id && x.status === "CLOSED")) {
+      const key = (s.endTime ?? s.startTime).slice(0, 7);
+      const row = monthly.get(key) ?? { sessions: 0, retail: 0, total: 0 };
+      const split = sessionRevenueSplit(s);
+      row.sessions += split.snookerCollected;
+      row.retail += split.productCollected;
+      row.total += s.paidAmount;
+      monthly.set(key, row);
+    }
+    const byWeekday = WEEKDAY_KEYS.map((day) => ({ day, visits: 0 }));
+    for (const cin of store.checkIns.filter((c) => c.customerId === id)) {
+      const row = byWeekday.find((d) => d.day === weekdayKey(new Date(cin.at)));
+      if (row) row.visits += 1;
+    }
+    for (const s of store.sessions.filter((x) => x.customerId === id && x.status === "CLOSED")) {
+      const row = byWeekday.find((d) => d.day === weekdayKey(new Date(s.endTime ?? s.startTime)));
+      if (row) row.visits += 1;
+    }
+    return ok({
+      member: memberCardPayload(customer),
+      stats,
+      sessions,
+      checkIns,
+      monthlySpend: [...monthly.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .slice(-12)
+        .map(([month, v]) => ({
+          month,
+          sessions: roundMoney(v.sessions),
+          retail: roundMoney(v.retail),
+          total: roundMoney(v.total),
+        })),
+      byWeekday,
+    });
+  }
+
   if (path === "/api/reports" && method === "GET") {
-    return ok(report((q.get("preset") || "today") as DatePreset));
+    const preset = (q.get("preset") || "today") as DatePreset;
+    const fromRaw = q.get("from");
+    const toRaw = q.get("to");
+    const from = fromRaw ? new Date(fromRaw) : undefined;
+    const to = toRaw ? new Date(toRaw) : undefined;
+    return ok(report(preset, from, to));
   }
   if (path === "/api/backup" && method === "GET") return ok(store);
-  if (path === "/api/export" && method === "GET") return ok(report((q.get("preset") || "month") as DatePreset));
+  if (path === "/api/export" && method === "GET") {
+    const preset = (q.get("preset") || "month") as DatePreset;
+    const fromRaw = q.get("from");
+    const toRaw = q.get("to");
+    const from = fromRaw ? new Date(fromRaw) : undefined;
+    const to = toRaw ? new Date(toRaw) : undefined;
+    return ok(report(preset, from, to));
+  }
 
   return fail("Request failed");
 }

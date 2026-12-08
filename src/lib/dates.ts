@@ -36,10 +36,35 @@ export function rangeFromPreset(
       return { from: startOfYear(now), to: endOfYear(now) };
     case "custom":
       return {
-        from: from ? startOfDay(from) : startOfDay(now),
-        to: to ? endOfDay(to) : endOfDay(now),
+        from: from ? new Date(from) : startOfDay(now),
+        to: to ? new Date(to) : endOfDay(now),
       };
   }
+}
+
+/** `datetime-local` input value in local timezone. */
+export function toDateTimeLocalValue(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export const WEEKDAY_KEYS = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+
+export type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
+
+/** Monday-first weekday key from a Date (`getDay()` Sunday=0). */
+export function weekdayKey(d: Date): WeekdayKey {
+  const sunFirst = d.getDay();
+  const monFirst = sunFirst === 0 ? 6 : sunFirst - 1;
+  return WEEKDAY_KEYS[monFirst]!;
 }
 
 export function hourBucketLabel(hour: number) {

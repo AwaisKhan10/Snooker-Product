@@ -159,6 +159,7 @@ export default function ActiveSessionsPage() {
         session={stop}
         method={method}
         currency={currency}
+        tableName={stop?.table.name}
         onClose={() => setStop(null)}
         onDone={load}
       />

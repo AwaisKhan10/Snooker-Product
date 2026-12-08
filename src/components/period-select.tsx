@@ -24,6 +24,7 @@ export function PeriodSelect({
     week: t.reports.thisWeek,
     month: t.reports.thisMonth,
     year: t.reports.thisYear,
+    custom: t.reports.custom,
   };
 
   return (

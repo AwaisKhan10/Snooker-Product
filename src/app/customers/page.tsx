@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { FormDialog } from "@/components/form-dialog";
@@ -81,7 +82,7 @@ export default function CustomersPage() {
               <th>{t.customer.spent}</th>
               <th>{t.customer.pending}</th>
               <th>{t.customer.lastVisit}</th>
-              {isAdmin ? <th>{t.common.actions}</th> : null}
+              <th>{t.common.actions}</th>
             </tr>
           </thead>
           <tbody>
@@ -94,9 +95,13 @@ export default function CustomersPage() {
                 <td>{money(c.stats.totalSpent)}</td>
                 <td>{money(c.stats.pending)}</td>
                 <td>{c.stats.lastVisit ? format(new Date(c.stats.lastVisit), "dd MMM") : "—"}</td>
+                <td>
+                  <div className="flex flex-wrap gap-2">
+                    <Link className="btn btn-felt !min-h-8 text-xs" href={`/memberships/${c.id}`}>
+                      {t.customer.card}
+                    </Link>
                 {isAdmin ? (
-                  <td>
-                    <div className="flex flex-wrap gap-2">
+                      <>
                       <LoadingButton
                         className="btn-ghost"
                         onClick={() => {
@@ -125,9 +130,10 @@ export default function CustomersPage() {
                       >
                         {t.common.delete}
                       </LoadingButton>
-                    </div>
-                  </td>
+                      </>
                 ) : null}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
