@@ -5,7 +5,17 @@ import {
   roundMoney,
   type BillingMethod,
 } from "@/lib/billing";
-import { rangeFromPreset, weekdayKey, WEEKDAY_KEYS, type DatePreset } from "@/lib/dates";
+import {
+  rangeFromPreset,
+  weekdayKey,
+  WEEKDAY_KEYS,
+  periodModeFor,
+  periodBucketSeeds,
+  periodBucketKey,
+  type DatePreset,
+  type PeriodMode,
+} from "@/lib/dates";
+import { endOfYear, startOfYear } from "date-fns";
 import { normalizePaymentMethod } from "@/lib/payments";
 
 export const DEMO_COOKIE = "sc_demo";
@@ -780,6 +790,31 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
     const key = new Date(s.endTime ?? s.startTime).toISOString().slice(0, 10);
     dayMap.set(key, (dayMap.get(key) ?? 0) + s.paidAmount);
   }
+  const periodMode: PeriodMode = periodModeFor(preset, range.from, range.to);
+  // Month strip shows Jan–Dec for the whole year; year strip can look beyond a single-year filter window.
+  const periodRange =
+    periodMode === "month"
+      ? { from: startOfYear(range.from), to: endOfYear(range.from) }
+      : periodMode === "year"
+        ? {
+            from: startOfYear(new Date(range.to.getFullYear() - 4, 0, 1)),
+            to: endOfYear(range.to),
+          }
+        : range;
+  const seeds = periodBucketSeeds(periodMode, periodRange.from, periodRange.to);
+  const byPeriodMap = new Map(
+    seeds.map((s) => [s.key, { key: s.key, label: s.label, amount: 0, payments: 0, sessions: 0 }]),
+  );
+  const periodSessions = store.sessions.filter((s) => {
+    if (s.status !== "CLOSED") return false;
+    const t = new Date(s.endTime ?? s.startTime);
+    return t >= periodRange.from && t <= periodRange.to;
+  });
+  for (const s of periodSessions) {
+    const key = periodBucketKey(periodMode, new Date(s.endTime ?? s.startTime), periodRange.from, periodRange.to);
+    const row = byPeriodMap.get(key);
+    if (row) row.sessions += 1;
+  }
   const byWeekdayMap = new Map(
     WEEKDAY_KEYS.map((day) => [day, { day, amount: 0, payments: 0, sessions: 0 }]),
   );
@@ -812,6 +847,10 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
     const d = new Date(p.createdAt);
     return d >= range.from && d <= range.to;
   });
+  const paymentsForPeriod = store.payments.filter((p) => {
+    const d = new Date(p.createdAt);
+    return d >= periodRange.from && d <= periodRange.to;
+  });
   const paymentDayMap = new Map<string, number>();
   for (const p of paymentsInRange) {
     const created = new Date(p.createdAt);
@@ -821,6 +860,15 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
     row.payments += 1;
     const dayKey = created.toISOString().slice(0, 10);
     paymentDayMap.set(dayKey, (paymentDayMap.get(dayKey) ?? 0) + p.amount);
+  }
+  for (const p of paymentsForPeriod) {
+    const created = new Date(p.createdAt);
+    const key = periodBucketKey(periodMode, created, periodRange.from, periodRange.to);
+    const row = byPeriodMap.get(key);
+    if (row) {
+      row.amount += p.amount;
+      row.payments += 1;
+    }
   }
   for (const [key, value] of paymentDayMap) {
     dayMap.set(key, value);
@@ -878,6 +926,17 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
     daily: [...dayMap.entries()]
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([date, value]) => ({ date, value })),
+    periodMode,
+    byPeriod: seeds.map((s) => {
+      const row = byPeriodMap.get(s.key)!;
+      return {
+        key: s.key,
+        label: s.label,
+        amount: roundMoney(row.amount),
+        payments: row.payments,
+        sessions: row.sessions,
+      };
+    }),
     byWeekday: WEEKDAY_KEYS.map((day) => {
       const row = byWeekdayMap.get(day)!;
       return {

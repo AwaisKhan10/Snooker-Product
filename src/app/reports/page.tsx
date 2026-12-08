@@ -13,12 +13,18 @@ import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
-import { toDateTimeLocalValue, type DatePreset, type WeekdayKey } from "@/lib/dates";
+import {
+  periodBucketKey,
+  toDateTimeLocalValue,
+  type DatePreset,
+  type PeriodMode,
+} from "@/lib/dates";
 import { downloadXlsx } from "@/lib/excel";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { useToast } from "@/components/toast";
 
 type Report = {
+  range?: { from: string | Date; to: string | Date };
   totals: {
     customers: number;
     sessions: number;
@@ -38,7 +44,9 @@ type Report = {
     returning: number;
   };
   daily: Array<{ date: string; value: number }>;
-  byWeekday?: Array<{ day: WeekdayKey; amount: number; payments: number; sessions: number }>;
+  periodMode?: PeriodMode;
+  byPeriod?: Array<{ key: string; label: string; amount: number; payments: number; sessions: number }>;
+  byWeekday?: Array<{ day: string; amount: number; payments: number; sessions: number }>;
   tables: Array<{ name: string; sessions: number; hours: number; revenue: number }>;
   peak: Array<{ label: string; count: number; band: string }>;
   paymentByMethod: Array<{ method: string; amount: number }>;
@@ -108,7 +116,7 @@ function ReportsInner() {
   const [q, setQ] = useState("");
   const [loadingReport, setLoadingReport] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [weekdayFilter, setWeekdayFilter] = useState<WeekdayKey | "">("");
+  const [periodFilter, setPeriodFilter] = useState("");
 
   useEffect(() => {
     const p = search.get("preset") as DatePreset | null;
@@ -140,7 +148,7 @@ function ReportsInner() {
   }, [preset, isAdmin]);
 
   function onPresetChange(next: DatePreset) {
-    setWeekdayFilter("");
+    setPeriodFilter("");
     setPreset(next);
     if (next === "custom") {
       const from = toDateTimeLocalValue(startOfDay(new Date()));
@@ -151,7 +159,35 @@ function ReportsInner() {
     }
   }
 
-  const weekdayLabel = (day: WeekdayKey) => t.reports[day];
+  const periodMode: PeriodMode = report?.periodMode ?? (
+    preset === "month" ? "month" : preset === "year" ? "year" : preset === "custom" ? "time" : "weekday"
+  );
+
+  const periodTitle =
+    periodMode === "month"
+      ? t.reports.byMonth
+      : periodMode === "year"
+        ? t.reports.byYear
+        : periodMode === "time"
+          ? t.reports.byTime
+          : t.reports.byWeekday;
+
+  const periodRows = useMemo(() => {
+    if (report?.byPeriod?.length) return report.byPeriod;
+    return (report?.byWeekday ?? []).map((d) => ({
+      key: d.day,
+      label: d.day,
+      amount: d.amount,
+      payments: d.payments,
+      sessions: d.sessions,
+    }));
+  }, [report]);
+
+  function periodLabel(key: string, fallback?: string) {
+    const reports = t.reports as Record<string, string>;
+    if (reports[key]) return reports[key];
+    return fallback || key;
+  }
 
   const filteredMethods = useMemo(() => {
     const rows = report?.paymentByMethod ?? [];
@@ -162,21 +198,14 @@ function ReportsInner() {
   const filteredPayments = useMemo(() => {
     const rows = report?.payments ?? [];
     const needle = q.trim().toLowerCase();
+    const rangeFrom = report?.range?.from ? new Date(report.range.from) : new Date(fromLocal);
+    const rangeTo = report?.range?.to ? new Date(report.range.to) : new Date(toLocal);
     return rows.filter((r) => {
       if (methodFilter && r.method !== methodFilter) return false;
-      if (weekdayFilter) {
-        const day = new Date(r.createdAt).getDay();
-        const monFirst = day === 0 ? 6 : day - 1;
-        const keys: WeekdayKey[] = [
-          "monday",
-          "tuesday",
-          "wednesday",
-          "thursday",
-          "friday",
-          "saturday",
-          "sunday",
-        ];
-        if (keys[monFirst] !== weekdayFilter) return false;
+      if (periodFilter) {
+        const created = new Date(r.createdAt);
+        const key = periodBucketKey(periodMode, created, rangeFrom, rangeTo);
+        if (key !== periodFilter) return false;
       }
       if (!needle) return true;
       const hay = [
@@ -191,17 +220,17 @@ function ReportsInner() {
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [report, methodFilter, weekdayFilter, q, t]);
+  }, [report, methodFilter, periodFilter, periodMode, fromLocal, toLocal, q, t]);
 
   const filteredPaymentsTotal = useMemo(
     () => filteredPayments.reduce((s, p) => s + p.amount, 0),
     [filteredPayments],
   );
 
-  const maxWeekdayAmount = useMemo(() => {
-    const amounts = (report?.byWeekday ?? []).map((d) => d.amount);
+  const maxPeriodAmount = useMemo(() => {
+    const amounts = periodRows.map((d) => d.amount);
     return Math.max(1, ...amounts);
-  }, [report]);
+  }, [periodRows]);
 
   const filteredDebts = useMemo(() => {
     const rows = report?.debts ?? [];
@@ -253,9 +282,9 @@ function ReportsInner() {
       await downloadXlsx(`snooker-${preset}-report.xlsx`, [
         { name: "Daily", rows: report.daily },
         {
-          name: "ByWeekday",
-          rows: (report.byWeekday ?? []).map((d) => ({
-            Day: weekdayLabel(d.day),
+          name: "ByPeriod",
+          rows: periodRows.map((d) => ({
+            Period: periodLabel(d.key, d.label),
             Amount: d.amount,
             Payments: d.payments,
             Sessions: d.sessions,
@@ -351,7 +380,10 @@ function ReportsInner() {
           <LoadingButton
             className="btn-gold report-range__apply"
             loading={loadingReport}
-            onClick={() => load("custom", fromLocal, toLocal)}
+            onClick={() => {
+              setPeriodFilter("");
+              load("custom", fromLocal, toLocal);
+            }}
           >
             {t.reports.applyRange}
           </LoadingButton>
@@ -405,26 +437,36 @@ function ReportsInner() {
 
       <div className="kpi mb-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <h3 className="font-semibold">{t.reports.byWeekday}</h3>
-          {weekdayFilter ? (
-            <button type="button" className="btn btn-ghost !min-h-8 text-xs" onClick={() => setWeekdayFilter("")}>
-              {t.common.close} · {weekdayLabel(weekdayFilter)}
+          <h3 className="font-semibold">{periodTitle}</h3>
+          {periodFilter ? (
+            <button type="button" className="btn btn-ghost !min-h-8 text-xs" onClick={() => setPeriodFilter("")}>
+              {t.common.close} · {periodLabel(periodFilter, periodRows.find((r) => r.key === periodFilter)?.label)}
             </button>
           ) : null}
         </div>
-        <div className="weekday-grid">
-          {(report?.byWeekday ?? []).map((row) => {
-            const active = weekdayFilter === row.day;
-            const height = Math.max(8, Math.round((row.amount / maxWeekdayAmount) * 100));
+        <div
+          className={
+            periodMode === "month"
+              ? "weekday-grid weekday-grid--months"
+              : periodMode === "year"
+                ? "weekday-grid weekday-grid--years"
+                : periodMode === "time"
+                  ? "weekday-grid weekday-grid--time"
+                  : "weekday-grid"
+          }
+        >
+          {periodRows.map((row) => {
+            const active = periodFilter === row.key;
+            const height = Math.max(8, Math.round((row.amount / maxPeriodAmount) * 100));
             return (
               <button
-                key={row.day}
+                key={row.key}
                 type="button"
                 className={`weekday-card${active ? " weekday-card--active" : ""}`}
-                onClick={() => setWeekdayFilter(active ? "" : row.day)}
+                onClick={() => setPeriodFilter(active ? "" : row.key)}
               >
                 <div className="weekday-card__bar" style={{ height: `${height}%` }} />
-                <div className="weekday-card__day">{weekdayLabel(row.day)}</div>
+                <div className="weekday-card__day">{periodLabel(row.key, row.label)}</div>
                 <div className="weekday-card__amount">{money(row.amount)}</div>
                 <div className="weekday-card__meta">
                   {row.payments} · {row.sessions} {t.reports.totalSessions.toLowerCase()}
@@ -458,7 +500,9 @@ function ReportsInner() {
         </div>
         <div className="text-sm font-semibold mb-4">
           {methodFilter ? methodLabel(t, methodFilter) : t.payment.allMethods}: {money(filteredTotal)}
-          {weekdayFilter ? ` · ${weekdayLabel(weekdayFilter)}: ${money(filteredPaymentsTotal)}` : ""}
+          {periodFilter
+            ? ` · ${periodLabel(periodFilter, periodRows.find((r) => r.key === periodFilter)?.label)}: ${money(filteredPaymentsTotal)}`
+            : ""}
         </div>
 
         <h3 className="font-semibold mb-3">{t.payment.whoPaid}</h3>
