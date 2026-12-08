@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
+import { FormDialog } from "@/components/form-dialog";
 import { LoadingButton } from "@/components/loading-button";
 import { ReceivePaymentModal, type ReceivePending } from "@/components/receive-payment-modal";
 import { useToast } from "@/components/toast";
@@ -26,6 +27,9 @@ export default function PendingPage() {
   const [movingId, setMovingId] = useState<string | null>(null);
   const [receiveFor, setReceiveFor] = useState<Pending | null>(null);
   const [receiving, setReceiving] = useState(false);
+  const [editFor, setEditFor] = useState<Pending | null>(null);
+  const [editName, setEditName] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -93,7 +97,22 @@ export default function PendingPage() {
           <tbody>
             {filtered.map((p) => (
               <tr key={p.id}>
-                <td>{p.customer?.name ?? "Walk-in"}</td>
+                <td>
+                  <div className="font-medium">{p.customer?.name ?? "Walk-in"}</div>
+                  <button
+                    type="button"
+                    className="text-xs underline mt-1"
+                    style={{ color: "var(--muted)" }}
+                    onClick={() => {
+                      setEditFor(p);
+                      setEditName(
+                        p.customer?.name && p.customer.name !== "Walk-in" ? p.customer.name : "",
+                      );
+                    }}
+                  >
+                    {t.common.edit}
+                  </button>
+                </td>
                 <td>{p.table.name}</td>
                 <td>{money(p.finalAmount)}</td>
                 <td>{money(p.paidAmount)}</td>
@@ -172,6 +191,51 @@ export default function PendingPage() {
           }
         }}
       />
+
+      <FormDialog
+        open={!!editFor}
+        title={t.common.edit}
+        onClose={() => setEditFor(null)}
+        footer={
+          <LoadingButton
+            className="btn-gold"
+            loading={savingEdit}
+            onClick={async () => {
+              if (!editFor || !editName.trim()) return;
+              setSavingEdit(true);
+              try {
+                await api("/api/sessions", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    action: "updateCustomer",
+                    sessionId: editFor.id,
+                    customerName: editName.trim(),
+                  }),
+                });
+                toast(t.common.updated);
+                setEditFor(null);
+                load();
+              } catch (e) {
+                toast(e instanceof Error ? e.message : t.common.failed);
+              } finally {
+                setSavingEdit(false);
+              }
+            }}
+          >
+            {t.common.save}
+          </LoadingButton>
+        }
+      >
+        <label className="grid gap-1 text-sm">
+          {t.customer.name}
+          <input
+            className="input"
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            autoFocus
+          />
+        </label>
+      </FormDialog>
     </AppShell>
   );
 }

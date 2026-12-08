@@ -226,6 +226,24 @@ function ensureCustomerMembershipFields(c: Customer): Customer {
   return c;
 }
 
+function createWalkInCustomer(name: string, phone: string | null = null): Customer {
+  return ensureCustomerMembershipFields({
+    id: nid("cus"),
+    name: name || "Walk-in",
+    phone,
+    email: null,
+    notes: null,
+    dateOfBirth: null,
+    createdAt: iso(new Date()),
+    memberCode: newMemberCode(),
+    membershipPlan: null,
+    membershipAmount: 0,
+    membershipStart: null,
+    membershipEnd: null,
+    membershipNotes: null,
+  });
+}
+
 function nid(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -1269,13 +1287,10 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       if (table.status === "PLAYING") table.status = "AVAILABLE";
       let customerId = body.customerId ? String(body.customerId) : null;
       if (!customerId && body.customerName) {
-        const created: Customer = {
-          id: nid("cus"),
-          name: String(body.customerName),
-          phone: body.customerPhone ? String(body.customerPhone) : null,
-          notes: null,
-          createdAt: iso(new Date()),
-        };
+        const created = createWalkInCustomer(
+          String(body.customerName),
+          body.customerPhone ? String(body.customerPhone) : null,
+        );
         store.customers.push(created);
         customerId = created.id;
       }
@@ -1372,13 +1387,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
             if (contact.phone) existing.phone = phone;
           }
         } else {
-          const created: Customer = {
-            id: nid("cus"),
-            name,
-            phone,
-            notes: null,
-            createdAt: iso(now),
-          };
+          const created = createWalkInCustomer(name, phone);
           store.customers.push(created);
           session.customerId = created.id;
         }
@@ -1456,13 +1465,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
             if (contact.phone) existing.phone = phone;
           }
         } else {
-          const created: Customer = {
-            id: nid("cus"),
-            name,
-            phone,
-            notes: null,
-            createdAt: iso(now),
-          };
+          const created = createWalkInCustomer(name, phone);
           store.customers.push(created);
           session.customerId = created.id;
         }
@@ -1543,31 +1546,27 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       });
     }
     if (body.action === "updateCustomer") {
-      if (user.role !== "ADMIN") return fail("Owner only");
       const session = store.sessions.find((s) => s.id === body.sessionId);
       if (!session) return fail("Session not found");
       const name = String(body.customerName || "").trim();
-      const phone = body.customerPhone != null && String(body.customerPhone).trim()
-        ? String(body.customerPhone).trim()
-        : null;
       if (!name) return fail("Customer name is required");
+      const phoneProvided = Object.prototype.hasOwnProperty.call(body, "customerPhone");
+      const phone =
+        phoneProvided && body.customerPhone != null && String(body.customerPhone).trim()
+          ? String(body.customerPhone).trim()
+          : null;
       if (session.customerId) {
         const existing = store.customers.find((c) => c.id === session.customerId);
         if (!existing) return fail("Customer not found");
         existing.name = name;
-        existing.phone = phone;
+        // Staff name-only edits omit phone; don't wipe existing number
+        if (phoneProvided) existing.phone = phone;
       } else {
-        const created: Customer = {
-          id: nid("cus"),
-          name,
-          phone,
-          notes: null,
-          createdAt: iso(new Date()),
-        };
+        const created = createWalkInCustomer(name, phoneProvided ? phone : null);
         store.customers.push(created);
         session.customerId = created.id;
       }
-      log(`${user.name} updated customer on session`);
+      log(`${user.name} updated customer name on session`);
       persist();
       return ok({ session: decorateSession(session) });
     }
@@ -1620,13 +1619,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         return fail("Customer name or phone is required for pending");
       }
       if (!customerId && hasCustomerContact(contact.name, contact.phone)) {
-        const created: Customer = {
-          id: nid("cus"),
-          name: contact.name || "Walk-in",
-          phone: contact.phone || null,
-          notes: null,
-          createdAt: iso(new Date()),
-        };
+        const created = createWalkInCustomer(contact.name || "Walk-in", contact.phone || null);
         store.customers.push(created);
         customerId = created.id;
       }
