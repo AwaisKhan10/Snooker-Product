@@ -15,6 +15,7 @@ import { applyAdjustments, formatDurationHuman, roundMoney } from "@/lib/billing
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 import { useMe } from "@/hooks/use-me";
 
 type SaleLine = {
@@ -83,11 +84,17 @@ export default function PaymentsPage() {
   const [editMethod, setEditMethod] = useState<PaymentMethod>("CASH");
   const [editReason, setEditReason] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   async function load() {
-    const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
-    setPayments(d.payments);
-    setPending(d.pending);
+    setLoading(true);
+    try {
+      const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
+      setPayments(d.payments);
+      setPending(d.pending);
+    } finally {
+      setLoading(false);
+    }
   }
   useEffect(() => { load(); }, []);
 
@@ -146,6 +153,14 @@ export default function PaymentsPage() {
   function setEditPaid(value: number) {
     const next = Number.isFinite(value) ? Math.max(0, roundMoney(value)) : 0;
     setEditAmount(editSession ? Math.min(editFinal, next) : next);
+  }
+
+  if (loading && payments.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="kpis" />
+      </AppShell>
+    );
   }
 
   return (

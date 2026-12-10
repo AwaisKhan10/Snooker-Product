@@ -12,6 +12,7 @@ import { SelectField } from "@/components/select-field";
 import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 
 const CATS = ["ELECTRICITY", "RENT", "STAFF_SALARY", "MAINTENANCE", "TEA_DRINKS", "EQUIPMENT", "OTHER"] as const;
 
@@ -24,10 +25,16 @@ export default function ExpensesPage() {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pageLoading, setPageLoading] = useState(true);
 
   async function load() {
-    const d = await api<{ expenses: typeof rows }>("/api/expenses");
-    setRows(d.expenses);
+    setPageLoading(true);
+    try {
+      const d = await api<{ expenses: typeof rows }>("/api/expenses");
+      setRows(d.expenses);
+    } finally {
+      setPageLoading(false);
+    }
   }
   useEffect(() => { if (isAdmin) load(); }, [isAdmin]);
 
@@ -42,6 +49,13 @@ export default function ExpensesPage() {
   };
 
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
+  if ((loading || pageLoading) && rows.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
+      </AppShell>
+    );
+  }
 
   async function save() {
     setSaving(true);

@@ -8,6 +8,7 @@ import { Download } from "lucide-react";
 import { AppShell } from "@/components/shell";
 import { MembershipCard, type MemberCardData } from "@/components/membership-card";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
@@ -65,7 +66,7 @@ export default function MemberDetailPage() {
   if (!data) {
     return (
       <AppShell>
-        <p style={{ color: "var(--muted)" }}>{t.common.loading}</p>
+        <PageShimmer variant="cards" />
       </AppShell>
     );
   }

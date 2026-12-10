@@ -9,6 +9,7 @@ import { LoadingButton } from "@/components/loading-button";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { useLivePoll } from "@/hooks/use-live-poll";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
@@ -35,11 +36,20 @@ export default function ActiveSessionsPage() {
   const [stop, setStop] = useState<Session | null>(null);
   const [productsFor, setProductsFor] = useState<Session | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   async function loadSessions() {
-    const d = await api<{ sessions: Session[]; currency: string }>("/api/sessions?status=ACTIVE");
-    setSessions(d.sessions);
-    setCurrency(d.currency);
+    if (sessions.length) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const d = await api<{ sessions: Session[]; currency: string }>("/api/sessions?status=ACTIVE");
+      setSessions(d.sessions);
+      setCurrency(d.currency);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }
 
   useLivePoll(loadSessions, 15_000);
@@ -84,8 +94,17 @@ export default function ActiveSessionsPage() {
     }
   }
 
+  if (loading && sessions.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="cards" />
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
+      <SoftRefreshBar show={refreshing} />
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.nav.activeSessions}</h1>
         <div className="text-sm" style={{ color: "var(--muted)" }}>

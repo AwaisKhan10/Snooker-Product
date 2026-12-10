@@ -13,6 +13,7 @@ import { SelectField } from "@/components/select-field";
 import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 
 type Table = {
   id: string;
@@ -39,12 +40,18 @@ export default function TablesPage() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   async function load() {
-    const d = await api<{ tables: Table[] }>("/api/tables");
-    setTables(d.tables);
-    const s = await api<{ settings: { currency: string } }>("/api/settings");
-    setCurrency(s.settings.currency);
+    setLoading(true);
+    try {
+      const d = await api<{ tables: Table[] }>("/api/tables");
+      setTables(d.tables);
+      const s = await api<{ settings: { currency: string } }>("/api/settings");
+      setCurrency(s.settings.currency);
+    } finally {
+      setLoading(false);
+    }
   }
   useEffect(() => { load(); }, []);
 
@@ -123,6 +130,14 @@ export default function TablesPage() {
     if (status === "PLAYING") return t.table.inPlay;
     if (status === "MAINTENANCE") return t.table.maintenance;
     return t.table.available;
+  }
+
+  if (loading && tables.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="floor" />
+      </AppShell>
+    );
   }
 
   return (

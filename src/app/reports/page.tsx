@@ -8,6 +8,7 @@ import { MoneyChart } from "@/components/charts";
 import { SelectField } from "@/components/select-field";
 import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
@@ -114,7 +115,7 @@ function ReportsInner() {
   const [report, setReport] = useState<Report | null>(null);
   const [methodFilter, setMethodFilter] = useState("");
   const [q, setQ] = useState("");
-  const [loadingReport, setLoadingReport] = useState(false);
+  const [loadingReport, setLoadingReport] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [periodFilter, setPeriodFilter] = useState("");
 
@@ -273,6 +274,13 @@ function ReportsInner() {
   }, [report, q]);
 
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
+  if (loadingReport && !report) {
+    return (
+      <AppShell>
+        <PageShimmer variant="report" />
+      </AppShell>
+    );
+  }
   const tot = report?.totals;
 
   async function excel() {
@@ -335,6 +343,7 @@ function ReportsInner() {
 
   return (
     <AppShell>
+      <SoftRefreshBar show={loadingReport && !!report} />
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.reports}</h1>
         <div className="flex flex-wrap items-center gap-2">

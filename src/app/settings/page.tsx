@@ -9,6 +9,7 @@ import { SelectField } from "@/components/select-field";
 import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 
 type Settings = {
   clubName: string;
@@ -35,7 +36,13 @@ export default function SettingsPage() {
   }, [isAdmin]);
 
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
-  if (!form) return <AppShell><p>{t.common.loading}</p></AppShell>;
+  if (!form) {
+    return (
+      <AppShell>
+        <PageShimmer variant="form" />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell>

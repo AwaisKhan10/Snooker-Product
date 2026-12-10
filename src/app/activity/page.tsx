@@ -6,18 +6,30 @@ import { AppShell } from "@/components/shell";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
+import { PageShimmer } from "@/components/shimmer";
 
 export default function ActivityPage() {
   const { t } = useI18n();
   const { isAdmin, loading } = useMe();
   const [logs, setLogs] = useState<Array<{ id: string; details: string; createdAt: string; user?: { name: string } | null }>>([]);
+  const [pageLoading, setPageLoading] = useState(true);
 
   useEffect(() => {
     if (!isAdmin) return;
-    api<{ logs: typeof logs }>("/api/activity").then((d) => setLogs(d.logs));
+    setPageLoading(true);
+    api<{ logs: typeof logs }>("/api/activity")
+      .then((d) => setLogs(d.logs))
+      .finally(() => setPageLoading(false));
   }, [isAdmin]);
 
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
+  if ((loading || pageLoading) && logs.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell>

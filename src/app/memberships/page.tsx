@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { FormDialog } from "@/components/form-dialog";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import { NumberField } from "@/components/number-field";
 import { SelectField } from "@/components/select-field";
 import { useToast } from "@/components/toast";
@@ -45,15 +46,21 @@ export default function MembershipsPage() {
   const [durationDays, setDurationDays] = useState(90);
   const [notes, setNotes] = useState("");
   const [start, setStart] = useState(() => toDateTimeLocalValue(new Date()));
+  const [loading, setLoading] = useState(true);
 
   async function load() {
-    const d = await api<{ members: Member[]; plans: Plan[] }>(
-      `/api/memberships?q=${encodeURIComponent(q)}`,
-    );
-    setMembers(d.members);
-    setPlans(d.plans);
-    if (d.plans[0] && !open) {
-      setPlanName(d.plans.find((p) => p.name === "Gold")?.name ?? d.plans[0].name);
+    setLoading(true);
+    try {
+      const d = await api<{ members: Member[]; plans: Plan[] }>(
+        `/api/memberships?q=${encodeURIComponent(q)}`,
+      );
+      setMembers(d.members);
+      setPlans(d.plans);
+      if (d.plans[0] && !open) {
+        setPlanName(d.plans.find((p) => p.name === "Gold")?.name ?? d.plans[0].name);
+      }
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -104,8 +111,17 @@ export default function MembershipsPage() {
     return t.membership.none;
   }
 
+  if (loading && members.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="cards" />
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
+      <SoftRefreshBar show={loading && members.length > 0} />
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">
           {t.membership.title}

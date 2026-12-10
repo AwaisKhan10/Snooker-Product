@@ -6,6 +6,7 @@ import { AppShell } from "@/components/shell";
 import { FormDialog } from "@/components/form-dialog";
 import { LoadingButton } from "@/components/loading-button";
 import { ReceivePaymentModal, type ReceivePending } from "@/components/receive-payment-modal";
+import { PageShimmer } from "@/components/shimmer";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
@@ -54,6 +55,14 @@ export default function PendingPage() {
   }, [rows, q]);
 
   const total = useMemo(() => filtered.reduce((s, p) => s + p.pendingAmount, 0), [filtered]);
+
+  if (loading && rows.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell>

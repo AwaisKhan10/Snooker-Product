@@ -9,6 +9,7 @@ import { api } from "@/lib/client-api";
 import { SelectField } from "@/components/select-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 
 type Staff = { id: string; name: string; email: string; role: string; active: boolean };
 
@@ -21,12 +22,25 @@ export default function StaffPage() {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pageLoading, setPageLoading] = useState(true);
 
   async function load() {
-    setUsers((await api<{ users: Staff[] }>("/api/staff")).users);
+    setPageLoading(true);
+    try {
+      setUsers((await api<{ users: Staff[] }>("/api/staff")).users);
+    } finally {
+      setPageLoading(false);
+    }
   }
   useEffect(() => { if (isAdmin) load(); }, [isAdmin]);
   if (!loading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
+  if ((loading || pageLoading) && users.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
+      </AppShell>
+    );
+  }
 
   async function save() {
     if (!form.name.trim() || !form.email.trim()) return;

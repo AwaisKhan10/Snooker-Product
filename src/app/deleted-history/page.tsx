@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
@@ -78,6 +79,13 @@ export default function DeletedHistoryPage() {
     return (
       <AppShell>
         <p>{t.common.ownerOnlyActions}</p>
+      </AppShell>
+    );
+  }
+  if ((meLoading || loading) && records.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
       </AppShell>
     );
   }

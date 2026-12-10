@@ -11,6 +11,7 @@ import { formatDurationHuman } from "@/lib/billing";
 import { money } from "@/lib/format";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import { useMe } from "@/hooks/use-me";
 
 type Row = {
@@ -34,10 +35,16 @@ export default function CustomersPage() {
   const [editFor, setEditFor] = useState<Row | null>(null);
   const [editForm, setEditForm] = useState({ name: "", phone: "", notes: "" });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   async function load() {
-    const d = await api<{ customers: Row[] }>(`/api/customers?q=${encodeURIComponent(q)}`);
-    setRows(d.customers);
+    setLoading(true);
+    try {
+      const d = await api<{ customers: Row[] }>(`/api/customers?q=${encodeURIComponent(q)}`);
+      setRows(d.customers);
+    } finally {
+      setLoading(false);
+    }
   }
   useEffect(() => { load(); }, [q]);
 
@@ -57,8 +64,17 @@ export default function CustomersPage() {
     }
   }
 
+  if (loading && rows.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
+      <SoftRefreshBar show={loading && rows.length > 0} />
       <div className="page-head">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.customer.title}</h1>
         <LoadingButton className="btn-gold" onClick={() => setOpen(true)}>{t.customer.add}</LoadingButton>

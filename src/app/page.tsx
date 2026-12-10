@@ -10,6 +10,7 @@ import { SnookerTableCard, type SnookerTableTone } from "@/components/snooker-ta
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { useLivePoll } from "@/hooks/use-live-poll";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
@@ -48,6 +49,7 @@ export default function DashboardPage() {
   const [productsFor, setProductsFor] = useState<Dash["tables"][number] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadingDash, setLoadingDash] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [addPaymentOpen, setAddPaymentOpen] = useState(false);
   const [receipt, setReceipt] = useState<null | {
     table?: { name: string };
@@ -64,12 +66,14 @@ export default function DashboardPage() {
   }>(null);
 
   async function load(showSpinner = false) {
-    if (showSpinner) setLoadingDash(true);
+    if (showSpinner || !data) setLoadingDash(true);
+    else setRefreshing(true);
     try {
       const d = await api<Dash>(`/api/dashboard?preset=today`);
       setData(d);
     } finally {
       setLoadingDash(false);
+      setRefreshing(false);
     }
   }
 
@@ -153,18 +157,23 @@ export default function DashboardPage() {
   const playingCount = data?.tables.filter((tb) => tb.sessionId && tb.startTime).length ?? 0;
   const availableCount = data?.tables.filter((tb) => tb.status === "AVAILABLE").length ?? 0;
 
+  if (loadingDash && !data) {
+    return (
+      <AppShell>
+        <PageShimmer variant="floor" />
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
+      <SoftRefreshBar show={refreshing} />
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.dashboard.title}</h1>
         <LoadingButton className="btn-gold" onClick={() => setAddPaymentOpen(true)}>
           {t.session.addPayment}
         </LoadingButton>
       </div>
-
-      {loadingDash && !data ? (
-        <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>{t.common.loading}</p>
-      ) : null}
 
       <div className="snooker-floor">
         {data?.tables.map((table, index) => {

@@ -5,6 +5,7 @@ import { endOfDay, format, startOfDay } from "date-fns";
 import { AppShell } from "@/components/shell";
 import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
@@ -54,7 +55,7 @@ export default function MembershipReportPage() {
   const [fromLocal, setFromLocal] = useState(() => toDateTimeLocalValue(startOfDay(new Date())));
   const [toLocal, setToLocal] = useState(() => toDateTimeLocalValue(endOfDay(new Date())));
   const [report, setReport] = useState<Report | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [weekdayFilter, setWeekdayFilter] = useState<WeekdayKey | "">("");
 
   async function load(
@@ -86,6 +87,14 @@ export default function MembershipReportPage() {
     return <AppShell><p>Admin only</p></AppShell>;
   }
 
+  if (busy && !report) {
+    return (
+      <AppShell>
+        <PageShimmer variant="report" />
+      </AppShell>
+    );
+  }
+
   const tot = report?.totals;
   const payments = (report?.payments ?? []).filter((p) => {
     if (!weekdayFilter) return true;
@@ -100,6 +109,7 @@ export default function MembershipReportPage() {
 
   return (
     <AppShell>
+      <SoftRefreshBar show={busy && !!report} />
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">
           {t.membership.report}

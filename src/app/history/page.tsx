@@ -12,6 +12,7 @@ import { downloadXlsx } from "@/lib/excel";
 import { SelectField } from "@/components/select-field";
 import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import type { DatePreset } from "@/lib/dates";
 import { useToast } from "@/components/toast";
 import { useMe } from "@/hooks/use-me";
@@ -40,7 +41,7 @@ export default function HistoryPage() {
   const [payment, setPayment] = useState("");
   const [q, setQ] = useState("");
   const [manualOpen, setManualOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
   function range() {
@@ -76,6 +77,14 @@ export default function HistoryPage() {
 
   if (!meLoading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
 
+  if (loading && sessions.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="table" />
+      </AppShell>
+    );
+  }
+
   async function excel() {
     setExporting(true);
     try {
@@ -105,6 +114,7 @@ export default function HistoryPage() {
 
   return (
     <AppShell>
+      <SoftRefreshBar show={loading && sessions.length > 0} />
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="font-[family-name:var(--font-display)] text-3xl">{t.nav.sessionHistory}</h1>
         <div className="flex flex-wrap gap-2">
@@ -153,7 +163,6 @@ export default function HistoryPage() {
           <option value="PARTIAL">{t.payment.partial}</option>
           <option value="DISCOUNTED">{t.payment.discounted}</option>
         </SelectField>
-        {loading ? <span className="btn-spinner" style={{ borderColor: "var(--muted)", borderRightColor: "transparent" }} /> : null}
       </div>
       <div className="table-wrap">
         <table className="data">

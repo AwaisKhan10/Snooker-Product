@@ -11,6 +11,7 @@ import { SelectField } from "@/components/select-field";
 import { NumberField } from "@/components/number-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
+import { PageShimmer } from "@/components/shimmer";
 
 type Product = {
   id: string;
@@ -44,12 +45,18 @@ export default function ProductsPage() {
   const [saving, setSaving] = useState(false);
   const [sellingId, setSellingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   async function load() {
-    const d = await api<{ products: Product[]; summary: Summary }>("/api/products");
-    setProducts(d.products);
-    setSummary(d.summary);
-    setSessions((await api<{ sessions: Session[] }>("/api/sessions?status=ACTIVE")).sessions);
+    setLoading(true);
+    try {
+      const d = await api<{ products: Product[]; summary: Summary }>("/api/products");
+      setProducts(d.products);
+      setSummary(d.summary);
+      setSessions((await api<{ sessions: Session[] }>("/api/sessions?status=ACTIVE")).sessions);
+    } finally {
+      setLoading(false);
+    }
   }
   useEffect(() => { load(); }, []);
 
@@ -67,6 +74,14 @@ export default function ProductsPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  if (loading && products.length === 0) {
+    return (
+      <AppShell>
+        <PageShimmer variant="kpis" />
+      </AppShell>
+    );
   }
 
   return (

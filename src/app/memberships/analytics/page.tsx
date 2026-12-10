@@ -8,6 +8,7 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
+import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
 import type { DatePreset, WeekdayKey } from "@/lib/dates";
 
 type Analytics = {
@@ -34,20 +35,33 @@ export default function MembershipAnalyticsPage() {
   const { isAdmin, loading } = useMe();
   const [preset, setPreset] = useState<DatePreset>("month");
   const [data, setData] = useState<Analytics | null>(null);
+  const [pageLoading, setPageLoading] = useState(true);
 
   useEffect(() => {
     if (!isAdmin) return;
-    api<Analytics>(`/api/memberships/analytics?preset=${preset}`).then(setData);
+    setPageLoading(true);
+    api<Analytics>(`/api/memberships/analytics?preset=${preset}`)
+      .then(setData)
+      .finally(() => setPageLoading(false));
   }, [preset, isAdmin]);
 
   if (!loading && !isAdmin) {
     return <AppShell><p>Admin only</p></AppShell>;
   }
 
+  if ((loading || pageLoading) && !data) {
+    return (
+      <AppShell>
+        <PageShimmer variant="report" />
+      </AppShell>
+    );
+  }
+
   const weekdayLabel = (day: WeekdayKey) => t.reports[day];
 
   return (
     <AppShell>
+      <SoftRefreshBar show={pageLoading && !!data} />
       <div className="page-head flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">
           {t.membership.analytics}
