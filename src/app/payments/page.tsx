@@ -48,7 +48,7 @@ type Payment = {
   createdAt: string;
   customer?: { name: string } | null;
   session?: PaymentSession | null;
-  user: { name: string };
+  user: { name: string; role?: "ADMIN" | "STAFF" };
 };
 function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
   const key = method.toUpperCase() as PaymentMethod;
@@ -66,9 +66,10 @@ function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
 export default function PaymentsPage() {
   const { t } = useI18n();
   const toast = useToast();
-  const { isAdmin, me } = useMe();
+  const { isAdmin } = useMe();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [filterMethod, setFilterMethod] = useState("");
+  const [filterReceiver, setFilterReceiver] = useState<"all" | "owner" | "staff">("all");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [addOpen, setAddOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -102,38 +103,46 @@ export default function PaymentsPage() {
     );
   };
 
-  /** Same layout for owner + staff: today's payments only (owner = all staff today). */
-  const visiblePayments = useMemo(() => {
-    const today = payments.filter((p) => isToday(p.createdAt));
-    if (isAdmin) return today;
-    return today.filter((p) => p.user.name === me?.name);
-  }, [payments, isAdmin, me?.name]);
+  const isOwnerPayment = (p: Payment) =>
+    p.user.role === "ADMIN" || /owner|admin/i.test(p.user.name);
+
+  /** Today’s payments — same for owner + staff. */
+  const visiblePayments = useMemo(
+    () => payments.filter((p) => isToday(p.createdAt)),
+    [payments],
+  );
+
+  const scopedPayments = useMemo(() => {
+    if (filterReceiver === "owner") return visiblePayments.filter(isOwnerPayment);
+    if (filterReceiver === "staff") return visiblePayments.filter((p) => !isOwnerPayment(p));
+    return visiblePayments;
+  }, [visiblePayments, filterReceiver]);
 
   const filteredPayments = useMemo(() => {
     const rows = filterMethod
-      ? visiblePayments.filter((p) => p.method === filterMethod)
-      : visiblePayments.slice();
+      ? scopedPayments.filter((p) => p.method === filterMethod)
+      : scopedPayments.slice();
     rows.sort((a, b) => {
       const diff = +new Date(a.createdAt) - +new Date(b.createdAt);
       return sortOrder === "asc" ? diff : -diff;
     });
     return rows;
-  }, [visiblePayments, filterMethod, sortOrder]);
+  }, [scopedPayments, filterMethod, sortOrder]);
 
   const todayCash = useMemo(
     () =>
-      visiblePayments
+      scopedPayments
         .filter((p) => p.method.toUpperCase() === "CASH")
         .reduce((s, p) => s + Number(p.amount || 0), 0),
-    [visiblePayments],
+    [scopedPayments],
   );
 
   const todayEasypaisa = useMemo(
     () =>
-      visiblePayments
+      scopedPayments
         .filter((p) => p.method.toUpperCase() === "EASYPAISA")
         .reduce((s, p) => s + Number(p.amount || 0), 0),
-    [visiblePayments],
+    [scopedPayments],
   );
 
   const todayMyCollection = useMemo(() => todayCash + todayEasypaisa, [todayCash, todayEasypaisa]);
@@ -213,6 +222,17 @@ export default function PaymentsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <SelectField
             autoWidth
+            className="!w-48"
+            value={filterReceiver}
+            onChange={(e) => setFilterReceiver(e.target.value as "all" | "owner" | "staff")}
+            aria-label={t.payment.receivedBy}
+          >
+            <option value="all">{t.payment.allReceivers}</option>
+            <option value="owner">{t.payment.ownerReceived}</option>
+            <option value="staff">{t.payment.staffReceived}</option>
+          </SelectField>
+          <SelectField
+            autoWidth
             className="!w-44"
             value={sortOrder}
             onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
@@ -233,7 +253,7 @@ export default function PaymentsPage() {
         <table className="data">
           <thead>
             <tr>
-              <th>Date</th>
+              <th>Date / Time</th>
               <th>{t.table.customer}</th>
               <th>{t.table.table}</th>
               <th>{t.expense.amount}</th>
@@ -245,12 +265,22 @@ export default function PaymentsPage() {
           <tbody>
             {filteredPayments.map((p) => (
               <tr key={p.id}>
-                <td>{format(new Date(p.createdAt), "dd MMM hh:mm a")}</td>
+                <td className="whitespace-nowrap">
+                  <div className="font-medium">{format(new Date(p.createdAt), "dd MMM yyyy")}</div>
+                  <div className="text-xs" style={{ color: "var(--muted)" }}>
+                    {format(new Date(p.createdAt), "hh:mm:ss a")}
+                  </div>
+                </td>
                 <td>{p.customer?.name ?? "—"}</td>
                 <td>{p.session?.table.name ?? "—"}</td>
                 <td>{money(p.amount)}</td>
                 <td>{methodLabel(t, p.method)}</td>
-                <td>{p.user.name}</td>
+                <td>
+                  <div className="font-medium">{p.user.name}</div>
+                  {isOwnerPayment(p) ? (
+                    <div className="text-xs font-semibold text-[#d4af37]">{t.payment.ownerBadge}</div>
+                  ) : null}
+                </td>
                 {isAdmin ? (
                   <td>
                     <div className="flex flex-wrap gap-2">
@@ -303,6 +333,13 @@ export default function PaymentsPage() {
                 ) : null}
               </tr>
             ))}
+            {filteredPayments.length === 0 && (
+              <tr>
+                <td colSpan={isAdmin ? 7 : 6} style={{ color: "var(--muted)" }}>
+                  {t.common.noData}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

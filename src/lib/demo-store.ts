@@ -1756,7 +1756,13 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
                   sales,
                 }
               : null,
-            user: { name: userById(p.userId)?.name ?? "Staff" },
+            user: (() => {
+              const u = userById(p.userId);
+              return {
+                name: u?.name ?? "Staff",
+                role: (u?.role === "ADMIN" ? "ADMIN" : "STAFF") as "ADMIN" | "STAFF",
+              };
+            })(),
           };
         }),
       pending: store.sessions

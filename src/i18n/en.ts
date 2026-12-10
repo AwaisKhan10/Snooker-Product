@@ -201,6 +201,11 @@ export const en = {
     todayMyCollection: "Today My Collection",
     sortOldest: "Start to end",
     sortNewest: "End to start",
+    receivedBy: "Received by",
+    allReceivers: "All (owner + staff)",
+    ownerReceived: "Owner received",
+    staffReceived: "Staff received",
+    ownerBadge: "Owner",
   },
   customer: {
     title: "Customers",

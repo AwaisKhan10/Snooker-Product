@@ -203,6 +203,11 @@ export const ur: Dictionary = {
     todayMyCollection: "آج کی میری وصولی",
     sortOldest: "شروع سے آخر",
     sortNewest: "آخر سے شروع",
+    receivedBy: "وصول کنندہ",
+    allReceivers: "سب (مالک + اسٹاف)",
+    ownerReceived: "مالک نے وصول کی",
+    staffReceived: "اسٹاف نے وصول کی",
+    ownerBadge: "مالک",
   },
   customer: {
     title: "کسٹمرز",
