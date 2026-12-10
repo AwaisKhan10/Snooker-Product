@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Minus, Plus, Trash2, X } from "lucide-react";
 import { LoadingButton } from "@/components/loading-button";
+import { Shimmer } from "@/components/shimmer";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
@@ -55,16 +56,22 @@ export function SessionProductsModal({
   const [manualPrice, setManualPrice] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   async function refresh() {
     if (!sessionId) return;
-    const [prod, sess] = await Promise.all([
-      api<{ products: Product[] }>("/api/products"),
-      api<{ sessions: Array<{ id: string; sales?: SaleLine[] }> }>("/api/sessions?status=ACTIVE"),
-    ]);
-    setProducts(prod.products.filter((p) => p.category !== "Manual"));
-    const live = sess.sessions.find((s) => s.id === sessionId);
-    setSales(live?.sales ?? []);
+    setLoading(true);
+    try {
+      const [prod, sess] = await Promise.all([
+        api<{ products: Product[] }>("/api/products"),
+        api<{ sessions: Array<{ id: string; sales?: SaleLine[] }> }>("/api/sessions?status=ACTIVE"),
+      ]);
+      setProducts(prod.products.filter((p) => p.category !== "Manual"));
+      const live = sess.sessions.find((s) => s.id === sessionId);
+      setSales(live?.sales ?? []);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -72,6 +79,8 @@ export function SessionProductsModal({
     setManualName("");
     setManualPrice("");
     setCategory("ALL");
+    setProducts([]);
+    setSales([]);
     refresh();
   }, [open, sessionId]);
 
@@ -245,41 +254,56 @@ export function SessionProductsModal({
         </header>
 
         <div className="products-drawer__filters">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className={`products-chip${category === cat ? " products-chip--active" : ""}`}
-              onClick={() => setCategory(cat)}
-            >
-              {cat === "ALL" ? t.session.allItems : cat}
-            </button>
-          ))}
+          {loading && products.length === 0 ? (
+            <>
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Shimmer key={i} className="h-9 w-20 shrink-0 rounded-full" />
+              ))}
+            </>
+          ) : (
+            categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`products-chip${category === cat ? " products-chip--active" : ""}`}
+                onClick={() => setCategory(cat)}
+              >
+                {cat === "ALL" ? t.session.allItems : cat}
+              </button>
+            ))
+          )}
         </div>
 
         <div className="products-drawer__scroll">
-          <div className="products-grid">
-            {visibleProducts.map((p) => {
-              const qty = qtyOnProduct(p.id);
-              const out = p.stock <= 0;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`product-tile${out ? " product-tile--out" : ""}${qty > 0 ? " product-tile--picked" : ""}`}
-                  disabled={out || !!addingId || manualBusy}
-                  onClick={() => addProduct(p)}
-                >
-                  {qty > 0 ? <span className="product-tile__badge">{qty}</span> : null}
-                  <span className="product-tile__name">{p.name}</span>
-                  {out ? (
-                    <span className="product-tile__out">{t.session.outOfStock}</span>
-                  ) : (
-                    <span className="product-tile__price">{money(p.price, currency)}</span>
-                  )}
-                </button>
-              );
-            })}
+          <div className="products-grid" aria-busy={loading && products.length === 0}>
+            {loading && products.length === 0
+              ? Array.from({ length: 9 }).map((_, i) => (
+                  <div key={i} className="product-tile product-tile--shimmer" aria-hidden>
+                    <Shimmer className="h-3.5 w-[72%] rounded" />
+                    <Shimmer className="mt-3 h-3 w-14 rounded" />
+                  </div>
+                ))
+              : visibleProducts.map((p) => {
+                  const qty = qtyOnProduct(p.id);
+                  const out = p.stock <= 0;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`product-tile${out ? " product-tile--out" : ""}${qty > 0 ? " product-tile--picked" : ""}`}
+                      disabled={out || !!addingId || manualBusy}
+                      onClick={() => addProduct(p)}
+                    >
+                      {qty > 0 ? <span className="product-tile__badge">{qty}</span> : null}
+                      <span className="product-tile__name">{p.name}</span>
+                      {out ? (
+                        <span className="product-tile__out">{t.session.outOfStock}</span>
+                      ) : (
+                        <span className="product-tile__price">{money(p.price, currency)}</span>
+                      )}
+                    </button>
+                  );
+                })}
           </div>
 
           <div className="products-manual">

@@ -415,9 +415,16 @@ table.data th {
 /* Overhead snooker table cards (dashboard floor) */
 .snooker-floor {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: 1fr;
+  gap: 12px;
   margin-bottom: 18px;
+}
+
+@media (min-width: 420px) {
+  .snooker-floor {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
 }
 
 @media (min-width: 900px) {
@@ -430,15 +437,24 @@ table.data th {
 .snooker-table {
   position: relative;
   isolation: isolate;
-  aspect-ratio: 3 / 4.2;
+  /* Mobile: grow with content so END GAME never clips */
+  aspect-ratio: auto;
+  min-height: 0;
   border-radius: 18px;
-  padding: 11px;
+  padding: 10px;
   background:
     linear-gradient(145deg, #5a3a22 0%, #2a160c 42%, #1a0e08 100%);
   box-shadow:
     0 16px 36px rgba(0, 0, 0, 0.35),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
   overflow: hidden;
+}
+
+@media (min-width: 900px) {
+  .snooker-table {
+    aspect-ratio: 3 / 4.2;
+    padding: 11px;
+  }
 }
 
 .snooker-table__rail {
@@ -467,16 +483,25 @@ table.data th {
 .snooker-table__felt {
   position: relative;
   z-index: 1;
-  height: 100%;
+  height: auto;
+  min-height: 250px;
   border-radius: 12px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 12px 14px;
+  padding: 14px 10px 12px;
   color: #f4f7f5;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+@media (min-width: 900px) {
+  .snooker-table__felt {
+    height: 100%;
+    min-height: 0;
+    padding: 18px 12px 14px;
+  }
 }
 
 .snooker-table--green .snooker-table__felt {
@@ -531,13 +556,13 @@ table.data th {
 
 .snooker-table__num {
   position: absolute;
-  top: 10%;
+  top: 8%;
   left: 50%;
   transform: translateX(-50%);
-  font-size: clamp(3.2rem, 10vw, 4.6rem);
+  font-size: clamp(2.2rem, 12vw, 4.6rem);
   font-weight: 800;
   letter-spacing: -0.04em;
-  color: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.14);
   line-height: 1;
   pointer-events: none;
   z-index: 0;
@@ -547,14 +572,22 @@ table.data th {
   position: relative;
   z-index: 1;
   width: 100%;
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 6px;
-  padding-top: 1.5rem;
+  gap: 4px;
+  padding-top: 0.75rem;
+  min-height: 88px;
+}
+
+@media (min-width: 900px) {
+  .snooker-table__body {
+    gap: 6px;
+    padding-top: 1.5rem;
+  }
 }
 
 .snooker-table__label {
@@ -565,19 +598,29 @@ table.data th {
 
 .snooker-table__timer {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: clamp(1.45rem, 4.5vw, 1.85rem);
+  font-size: clamp(1.15rem, 4.2vw, 1.85rem);
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.1;
 }
 
 .snooker-table__sub {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   opacity: 0.78;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 900px) {
+  .snooker-table__sub {
+    font-size: 0.78rem;
+  }
 }
 
 .snooker-table__bill {
-  font-size: 0.95rem;
+  font-size: clamp(0.85rem, 3.2vw, 0.95rem);
   font-weight: 700;
   color: var(--gold-soft);
 }
@@ -586,7 +629,8 @@ table.data th {
   position: relative;
   z-index: 1;
   align-self: flex-start;
-  margin-top: auto;
+  margin-top: 8px;
+  flex-shrink: 0;
 }
 
 .snooker-badge {
@@ -621,31 +665,46 @@ table.data th {
   position: relative;
   z-index: 1;
   width: 100%;
-  margin-top: 10px;
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .snooker-table__actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
-  justify-content: center;
   width: 100%;
 }
 
 .snooker-table__actions .btn {
-  min-height: 34px;
-  padding: 6px 10px;
-  font-size: 0.72rem;
+  min-height: 32px !important;
+  padding: 5px 8px;
+  font-size: 0.68rem;
   border-radius: 999px;
+  width: 100%;
+}
+
+@media (min-width: 900px) {
+  .snooker-table__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .snooker-table__actions .btn {
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 0.72rem;
+    width: auto;
+  }
 }
 
 .btn-end-game {
   width: 100%;
-  min-height: 38px;
+  min-height: 36px !important;
   border: 0;
   border-radius: 999px;
   background: linear-gradient(180deg, #ff4d67, #c8102e);
@@ -655,11 +714,53 @@ table.data th {
   text-transform: uppercase;
   cursor: pointer;
   box-shadow: 0 8px 18px rgba(200, 16, 46, 0.35);
+  font-size: 0.72rem;
+  flex-shrink: 0;
+}
+
+@media (min-width: 900px) {
+  .btn-end-game {
+    min-height: 38px;
+    font-size: 0.8rem;
+  }
 }
 
 .btn-end-game:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+}
+
+/* Narrow phones: keep buttons fully visible in 2-col */
+@media (max-width: 419px) {
+  .snooker-table__felt {
+    min-height: 0;
+    padding: 16px 14px 14px;
+  }
+  .snooker-table__body {
+    min-height: 96px;
+  }
+  .btn-end-game {
+    min-height: 40px;
+    font-size: 0.78rem;
+  }
+}
+
+@media (min-width: 420px) and (max-width: 899px) {
+  .snooker-table__felt {
+    min-height: 0;
+  }
+  .snooker-table__body {
+    min-height: 72px;
+    padding-top: 0.35rem;
+  }
+  .snooker-table__num {
+    font-size: clamp(1.8rem, 9vw, 2.8rem);
+    opacity: 0.9;
+  }
+  .snooker-badge {
+    font-size: 0.65rem;
+    padding: 4px 8px;
+  }
 }
 
 /* Membership cards */
@@ -1522,6 +1623,15 @@ table.data th {
   cursor: not-allowed;
 }
 
+.product-tile--shimmer {
+  cursor: default;
+  pointer-events: none;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0;
+  padding: 16px 12px;
+}
+
 .product-tile__badge {
   position: absolute;
   top: -6px;
@@ -1751,25 +1861,38 @@ table.data th {
 .snooker-floor-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
   margin: 0 0 28px;
-  padding: 14px 8px 4px;
+  padding: 12px 4px 4px;
   text-align: center;
 }
 
 .snooker-floor-stats__value {
-  font-size: clamp(1.15rem, 3vw, 1.55rem);
+  font-size: clamp(1rem, 3vw, 1.55rem);
   font-weight: 800;
   letter-spacing: -0.02em;
 }
 
 .snooker-floor-stats__label {
   margin-top: 2px;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
+  line-height: 1.25;
 }
+
+@media (min-width: 640px) {
+  .snooker-floor-stats {
+    gap: 10px;
+    padding: 14px 8px 4px;
+  }
+  .snooker-floor-stats__label {
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+  }
+}
+
 
 /* ——— Professional loading shimmer ——— */
 @keyframes shimmer-sweep {

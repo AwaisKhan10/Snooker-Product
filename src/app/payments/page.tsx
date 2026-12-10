@@ -6,7 +6,6 @@ import { AppShell } from "@/components/shell";
 import { SelectField } from "@/components/select-field";
 import { FormDialog } from "@/components/form-dialog";
 import { NumberField } from "@/components/number-field";
-import { ReceivePaymentModal, type ReceivePending } from "@/components/receive-payment-modal";
 import { ManualSessionModal } from "@/components/session-modals";
 import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
@@ -51,8 +50,6 @@ type Payment = {
   session?: PaymentSession | null;
   user: { name: string };
 };
-type Pending = ReceivePending;
-
 function methodLabel(t: ReturnType<typeof useI18n>["t"], method: string) {
   const key = method.toUpperCase() as PaymentMethod;
   const map: Record<PaymentMethod, string> = {
@@ -71,10 +68,7 @@ export default function PaymentsPage() {
   const toast = useToast();
   const { isAdmin, me } = useMe();
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [pending, setPending] = useState<Pending[]>([]);
   const [filterMethod, setFilterMethod] = useState("");
-  const [receiveFor, setReceiveFor] = useState<Pending | null>(null);
-  const [receiving, setReceiving] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [undoingId, setUndoingId] = useState<string | null>(null);
@@ -89,18 +83,28 @@ export default function PaymentsPage() {
   async function load() {
     setLoading(true);
     try {
-      const d = await api<{ payments: Payment[]; pending: Pending[] }>("/api/payments");
+      const d = await api<{ payments: Payment[] }>("/api/payments");
       setPayments(d.payments);
-      setPending(d.pending);
     } finally {
       setLoading(false);
     }
   }
   useEffect(() => { load(); }, []);
 
+  const isToday = (iso: string) => {
+    const d = new Date(iso);
+    const now = new Date();
+    return (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    );
+  };
+
   const visiblePayments = useMemo(() => {
     if (isAdmin) return payments;
-    return payments.filter((p) => p.user.name === me?.name);
+    // Staff: only their own collections from today
+    return payments.filter((p) => p.user.name === me?.name && isToday(p.createdAt));
   }, [payments, isAdmin, me?.name]);
 
   const filteredPayments = useMemo(
@@ -109,21 +113,19 @@ export default function PaymentsPage() {
   );
 
   const byMethod = useMemo(() => {
+    const source = isAdmin
+      ? visiblePayments
+      : visiblePayments.filter((p) => isToday(p.createdAt));
     const map = new Map<string, number>();
-    for (const p of visiblePayments) {
+    for (const p of source) {
       map.set(p.method, (map.get(p.method) ?? 0) + p.amount);
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [visiblePayments]);
+  }, [visiblePayments, isAdmin]);
 
   const collectedTotal = useMemo(
     () => visiblePayments.reduce((sum, p) => sum + Number(p.amount || 0), 0),
     [visiblePayments],
-  );
-
-  const pendingTotal = useMemo(
-    () => pending.reduce((sum, p) => sum + Number(p.pendingAmount || 0), 0),
-    [pending],
   );
 
   const editSession = editFor?.session ?? null;
@@ -172,35 +174,25 @@ export default function PaymentsPage() {
         </LoadingButton>
       </div>
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
-        <div className="kpi">
-          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-            {t.payment.collectedTotal}
+      {isAdmin ? (
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <div className="kpi">
+            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+              {t.payment.collectedTotal}
+            </div>
+            <div className="text-xl sm:text-2xl font-bold mt-1 text-[#d4af37]">{money(collectedTotal)}</div>
           </div>
-          <div className="text-xl sm:text-2xl font-bold mt-1 text-[#d4af37]">{money(collectedTotal)}</div>
-        </div>
-        <div className="kpi">
-          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-            {t.payment.pendingTotal}
+          <div className="kpi">
+            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+              {t.payment.paymentCount}
+            </div>
+            <div className="text-xl sm:text-2xl font-bold mt-1">{visiblePayments.length}</div>
           </div>
-          <div className="text-xl sm:text-2xl font-bold mt-1">{money(pendingTotal)}</div>
         </div>
-        <div className="kpi">
-          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-            {t.payment.pendingCount}
-          </div>
-          <div className="text-xl sm:text-2xl font-bold mt-1">{pending.length}</div>
-        </div>
-        <div className="kpi">
-          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-            {t.payment.paymentCount}
-          </div>
-          <div className="text-xl sm:text-2xl font-bold mt-1">{visiblePayments.length}</div>
-        </div>
-      </div>
+      ) : null}
 
       <h2 className="font-semibold mb-3">
-        {isAdmin ? t.payment.byMethod : t.payment.myCollections}
+        {isAdmin ? t.payment.byMethod : `${t.payment.myCollections} · ${t.reports.today}`}
       </h2>
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
         {byMethod.map(([method, total]) => (
@@ -214,43 +206,6 @@ export default function PaymentsPage() {
         {byMethod.length === 0 && (
           <div className="kpi" style={{ color: "var(--muted)" }}>—</div>
         )}
-      </div>
-
-      <h2 className="font-semibold mb-3">{t.payment.debts}</h2>
-      <div className="table-wrap mb-6">
-        <table className="data">
-          <thead>
-            <tr>
-              <th>{t.table.table}</th>
-              <th>{t.table.customer}</th>
-              <th>{t.session.final}</th>
-              <th>{t.session.paid}</th>
-              <th>{t.session.remaining}</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {pending.map((p) => (
-              <tr key={p.id}>
-                <td>{p.table.name}</td>
-                <td>{p.customer?.name ?? "Walk-in"}</td>
-                <td>{money(p.finalAmount)}</td>
-                <td>{money(p.paidAmount)}</td>
-                <td>{money(p.pendingAmount)}</td>
-                <td>
-                  <LoadingButton className="btn-gold" onClick={() => setReceiveFor(p)}>
-                    {t.payment.receive}
-                  </LoadingButton>
-                </td>
-              </tr>
-            ))}
-            {pending.length === 0 && (
-              <tr>
-                <td colSpan={6} style={{ color: "var(--muted)" }}>—</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -345,36 +300,6 @@ export default function PaymentsPage() {
         mode="payment"
         onClose={() => setAddOpen(false)}
         onDone={load}
-      />
-
-      <ReceivePaymentModal
-        open={!!receiveFor}
-        pending={receiveFor}
-        saving={receiving}
-        onClose={() => setReceiveFor(null)}
-        onSubmit={async ({ amount, method, discount, discountReason }) => {
-          if (!receiveFor) return;
-          setReceiving(true);
-          try {
-            await api("/api/payments", {
-              method: "POST",
-              body: JSON.stringify({
-                sessionId: receiveFor.id,
-                amount,
-                method,
-                discount,
-                adjustmentReason: discountReason || undefined,
-              }),
-            });
-            toast(t.common.paymentReceived);
-            setReceiveFor(null);
-            load();
-          } catch (e) {
-            toast(e instanceof Error ? e.message : t.common.failed);
-          } finally {
-            setReceiving(false);
-          }
-        }}
       />
 
       <FormDialog
