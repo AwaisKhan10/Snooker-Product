@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   Table2,
   Users,
-  Timer,
   Clock,
   History,
   Wallet,
@@ -41,7 +40,6 @@ import { cacheOfflineUser } from "@/lib/offline/session-cache";
 const links = [
   { href: "/", key: "dashboard", icon: LayoutDashboard, admin: false },
   { href: "/tables", key: "tables", icon: Table2, admin: false },
-  { href: "/sessions", key: "activeSessions", icon: Timer, admin: false },
   { href: "/payments", key: "payments", icon: Wallet, admin: false },
   { href: "/pending", key: "pending", icon: Clock, admin: false },
   { href: "/qarza", key: "qarza", icon: HandCoins, admin: false },

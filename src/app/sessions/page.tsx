@@ -39,9 +39,11 @@ export default function ActiveSessionsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  async function loadSessions() {
-    if (sessions.length) setRefreshing(true);
-    else setLoading(true);
+  async function loadSessions(opts?: { silent?: boolean }) {
+    if (!opts?.silent) {
+      if (sessions.length) setRefreshing(true);
+      else setLoading(true);
+    }
     try {
       const d = await api<{ sessions: Session[]; currency: string }>("/api/sessions?status=ACTIVE");
       setSessions(d.sessions);
@@ -52,7 +54,12 @@ export default function ActiveSessionsPage() {
     }
   }
 
-  useLivePoll(loadSessions, 15_000);
+  useLivePoll(() => loadSessions({ silent: true }), {
+    intervalMs: 60_000,
+    enabled: sessions.length > 0,
+    runOnMount: true,
+    refreshOnVisible: true,
+  });
 
   useEffect(() => {
     void api<{ settings: { billingMethod: BillingMethod } }>("/api/settings").then((s) => {
@@ -183,7 +190,7 @@ export default function ActiveSessionsPage() {
         currency={currency}
         tableName={stop?.table.name}
         onClose={() => setStop(null)}
-        onDone={loadSessions}
+        onDone={() => loadSessions()}
       />
       <SessionProductsModal
         open={!!productsFor}
@@ -192,7 +199,7 @@ export default function ActiveSessionsPage() {
         customerName={productsFor?.customer?.name}
         currency={currency}
         onClose={() => setProductsFor(null)}
-        onDone={loadSessions}
+        onDone={() => loadSessions()}
       />
     </AppShell>
   );

@@ -69,6 +69,7 @@ export default function PaymentsPage() {
   const { isAdmin, me } = useMe();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [filterMethod, setFilterMethod] = useState("");
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
   const [addOpen, setAddOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [undoingId, setUndoingId] = useState<string | null>(null);
@@ -107,21 +108,40 @@ export default function PaymentsPage() {
     return payments.filter((p) => p.user.name === me?.name && isToday(p.createdAt));
   }, [payments, isAdmin, me?.name]);
 
-  const filteredPayments = useMemo(
-    () => (filterMethod ? visiblePayments.filter((p) => p.method === filterMethod) : visiblePayments),
-    [visiblePayments, filterMethod],
+  const filteredPayments = useMemo(() => {
+    const rows = filterMethod
+      ? visiblePayments.filter((p) => p.method === filterMethod)
+      : visiblePayments.slice();
+    rows.sort((a, b) => {
+      const diff = +new Date(a.createdAt) - +new Date(b.createdAt);
+      return sortOrder === "asc" ? diff : -diff;
+    });
+    return rows;
+  }, [visiblePayments, filterMethod, sortOrder]);
+
+  /** Staff + owner hisaab: today's Cash / EasyPaisa always as separate cards. */
+  const todayPayments = useMemo(() => {
+    if (isAdmin) return payments.filter((p) => isToday(p.createdAt));
+    return visiblePayments;
+  }, [payments, visiblePayments, isAdmin]);
+
+  const todayCash = useMemo(
+    () =>
+      todayPayments
+        .filter((p) => p.method.toUpperCase() === "CASH")
+        .reduce((s, p) => s + Number(p.amount || 0), 0),
+    [todayPayments],
   );
 
-  const byMethod = useMemo(() => {
-    const source = isAdmin
-      ? visiblePayments
-      : visiblePayments.filter((p) => isToday(p.createdAt));
-    const map = new Map<string, number>();
-    for (const p of source) {
-      map.set(p.method, (map.get(p.method) ?? 0) + p.amount);
-    }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [visiblePayments, isAdmin]);
+  const todayEasypaisa = useMemo(
+    () =>
+      todayPayments
+        .filter((p) => p.method.toUpperCase() === "EASYPAISA")
+        .reduce((s, p) => s + Number(p.amount || 0), 0),
+    [todayPayments],
+  );
+
+  const todayMyCollection = useMemo(() => todayCash + todayEasypaisa, [todayCash, todayEasypaisa]);
 
   const collectedTotal = useMemo(
     () => visiblePayments.reduce((sum, p) => sum + Number(p.amount || 0), 0),
@@ -192,30 +212,49 @@ export default function PaymentsPage() {
       ) : null}
 
       <h2 className="font-semibold mb-3">
-        {isAdmin ? t.payment.byMethod : `${t.payment.myCollections} · ${t.reports.today}`}
+        {`${t.payment.myCollections} · ${t.reports.today}`}
       </h2>
-      <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
-        {byMethod.map(([method, total]) => (
-          <div key={method} className="kpi">
-            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-              {methodLabel(t, method)}
-            </div>
-            <div className="text-xl font-bold mt-1">{money(total)}</div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.todayMyCollection}
           </div>
-        ))}
-        {byMethod.length === 0 && (
-          <div className="kpi" style={{ color: "var(--muted)" }}>—</div>
-        )}
+          <div className="text-xl sm:text-2xl font-bold mt-1 text-[#d4af37]">{money(todayMyCollection)}</div>
+        </div>
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.cash}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1">{money(todayCash)}</div>
+        </div>
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.easypaisa}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1">{money(todayEasypaisa)}</div>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
         <h2 className="font-semibold">{t.nav.payments}</h2>
-        <SelectField autoWidth className="!w-44" value={filterMethod} onChange={(e) => setFilterMethod(e.target.value)}>
-          <option value="">{t.payment.allMethods}</option>
-          {PAYMENT_METHODS.map((m) => (
-            <option key={m} value={m}>{methodLabel(t, m)}</option>
-          ))}
-        </SelectField>
+        <div className="flex flex-wrap items-center gap-2">
+          <SelectField
+            autoWidth
+            className="!w-44"
+            value={sortOrder}
+            onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
+            aria-label={t.common.filter}
+          >
+            <option value="desc">{t.payment.sortNewest}</option>
+            <option value="asc">{t.payment.sortOldest}</option>
+          </SelectField>
+          <SelectField autoWidth className="!w-44" value={filterMethod} onChange={(e) => setFilterMethod(e.target.value)}>
+            <option value="">{t.payment.allMethods}</option>
+            {PAYMENT_METHODS.map((m) => (
+              <option key={m} value={m}>{methodLabel(t, m)}</option>
+            ))}
+          </SelectField>
+        </div>
       </div>
       <div className="table-wrap">
         <table className="data">

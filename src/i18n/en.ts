@@ -198,6 +198,9 @@ export const en = {
     pendingCount: "Pending bills",
     paymentCount: "Payments received",
     myCollections: "My collections (for owner hisaab)",
+    todayMyCollection: "Today My Collection",
+    sortOldest: "Start to end",
+    sortNewest: "End to start",
   },
   customer: {
     title: "Customers",

@@ -65,9 +65,9 @@ export default function DashboardPage() {
     sales?: Array<{ quantity: number; total: number; product?: { name: string } }>;
   }>(null);
 
-  async function load(showSpinner = false) {
-    if (showSpinner || !data) setLoadingDash(true);
-    else setRefreshing(true);
+  async function load(opts?: { spinner?: boolean; silent?: boolean }) {
+    if (opts?.spinner || !data) setLoadingDash(true);
+    else if (!opts?.silent) setRefreshing(true);
     try {
       const d = await api<Dash>(`/api/dashboard?preset=today`);
       setData(d);
@@ -77,11 +77,24 @@ export default function DashboardPage() {
     }
   }
 
-  useLivePoll(() => load(false), 15_000);
+  const hasLiveGames = !!data?.tables.some((tb) => tb.sessionId && tb.startTime);
+
+  // Initial load once; then poll only while games are live (saves Vercel usage).
+  // Timer/bill still update every second locally from startTime.
+  useEffect(() => {
+    void load({ spinner: true });
+  }, []);
+
+  useLivePoll(() => load({ silent: true }), {
+    intervalMs: 60_000,
+    enabled: hasLiveGames,
+    runOnMount: false,
+    refreshOnVisible: true,
+  });
 
   useEffect(() => {
     const tick = setInterval(() => setNow(new Date()), 1000);
-    const onSync = () => load(false);
+    const onSync = () => load({ silent: true });
     window.addEventListener("psl-sync", onSync);
     return () => {
       clearInterval(tick);
@@ -312,7 +325,7 @@ export default function DashboardPage() {
         customerName={productsFor?.customer}
         currency={data?.currency ?? "Rs."}
         onClose={() => setProductsFor(null)}
-        onDone={() => load(false)}
+        onDone={() => load({ silent: true })}
       />
       {receipt && (
         <div className="modal-backdrop" onClick={() => setReceipt(null)}>
@@ -333,7 +346,7 @@ export default function DashboardPage() {
         open={addPaymentOpen}
         mode="payment"
         onClose={() => setAddPaymentOpen(false)}
-        onDone={() => load(false)}
+        onDone={() => load({ silent: true })}
       />
     </AppShell>
   );

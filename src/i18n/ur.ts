@@ -200,6 +200,9 @@ export const ur: Dictionary = {
     pendingCount: "زیر التوا بل",
     paymentCount: "موصول ادائیگیاں",
     myCollections: "میری وصولی (مالک کے حساب کے لیے)",
+    todayMyCollection: "آج کی میری وصولی",
+    sortOldest: "شروع سے آخر",
+    sortNewest: "آخر سے شروع",
   },
   customer: {
     title: "کسٹمرز",
