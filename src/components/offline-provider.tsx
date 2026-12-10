@@ -61,20 +61,29 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     refreshDirty();
     registerServiceWorker();
 
+    let lastSyncAt = 0;
+    const syncThrottled = () => {
+      const now = Date.now();
+      // Avoid sync storms on tab focus / multi-mount (was driving /api/club spam)
+      if (now - lastSyncAt < 30_000) return;
+      lastSyncAt = now;
+      void syncNow();
+    };
+
     const unsub = subscribeOnline((next) => {
       setOnline(next);
-      if (next) void syncNow();
+      if (next) syncThrottled();
     });
 
     // Initial mirror so the first offline minute already has data
-    if (isBrowserOnline()) void syncNow();
+    if (isBrowserOnline()) syncThrottled();
 
     const onVis = () => {
-      if (document.visibilityState === "visible" && isBrowserOnline()) void syncNow();
+      if (document.visibilityState === "visible" && isBrowserOnline()) syncThrottled();
     };
     document.addEventListener("visibilitychange", onVis);
 
-    const dirtyPoll = window.setInterval(refreshDirty, 4000);
+    const dirtyPoll = window.setInterval(refreshDirty, 15_000);
 
     return () => {
       unsub();

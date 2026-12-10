@@ -8,6 +8,7 @@ import { SessionProductsModal } from "@/components/session-products-modal";
 import { LoadingButton } from "@/components/loading-button";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
+import { useLivePoll } from "@/hooks/use-live-poll";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
@@ -35,18 +36,20 @@ export default function ActiveSessionsPage() {
   const [productsFor, setProductsFor] = useState<Session | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  async function load() {
+  async function loadSessions() {
     const d = await api<{ sessions: Session[]; currency: string }>("/api/sessions?status=ACTIVE");
     setSessions(d.sessions);
     setCurrency(d.currency);
-    const s = await api<{ settings: { billingMethod: BillingMethod } }>("/api/settings");
-    setMethod(s.settings.billingMethod);
   }
+
+  useLivePoll(loadSessions, 15_000);
+
   useEffect(() => {
-    load();
-    const a = setInterval(load, 5000);
+    void api<{ settings: { billingMethod: BillingMethod } }>("/api/settings").then((s) => {
+      setMethod(s.settings.billingMethod);
+    });
     const b = setInterval(() => setNow(new Date()), 1000);
-    return () => { clearInterval(a); clearInterval(b); };
+    return () => { clearInterval(b); };
   }, []);
 
   async function pause(session: Session) {
@@ -57,7 +60,7 @@ export default function ActiveSessionsPage() {
         body: JSON.stringify({ action: "pause", sessionId: session.id }),
       });
       toast(t.session.pausedSnack);
-      await load();
+      await loadSessions();
     } catch (e) {
       toast(e instanceof Error ? e.message : t.common.failed);
     } finally {
@@ -73,7 +76,7 @@ export default function ActiveSessionsPage() {
         body: JSON.stringify({ action: "resume", sessionId: session.id }),
       });
       toast(t.session.resumedSnack);
-      await load();
+      await loadSessions();
     } catch (e) {
       toast(e instanceof Error ? e.message : t.common.failed);
     } finally {
@@ -161,7 +164,7 @@ export default function ActiveSessionsPage() {
         currency={currency}
         tableName={stop?.table.name}
         onClose={() => setStop(null)}
-        onDone={load}
+        onDone={loadSessions}
       />
       <SessionProductsModal
         open={!!productsFor}
@@ -170,7 +173,7 @@ export default function ActiveSessionsPage() {
         customerName={productsFor?.customer?.name}
         currency={currency}
         onClose={() => setProductsFor(null)}
-        onDone={load}
+        onDone={loadSessions}
       />
     </AppShell>
   );

@@ -9,6 +9,7 @@ import { LoadingButton } from "@/components/loading-button";
 import { SnookerTableCard, type SnookerTableTone } from "@/components/snooker-table-card";
 import { useToast } from "@/components/toast";
 import { useI18n } from "@/i18n/provider";
+import { useLivePoll } from "@/hooks/use-live-poll";
 import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
@@ -72,14 +73,13 @@ export default function DashboardPage() {
     }
   }
 
+  useLivePoll(() => load(false), 15_000);
+
   useEffect(() => {
-    load(true);
-    const poll = setInterval(() => load(false), 5000);
     const tick = setInterval(() => setNow(new Date()), 1000);
     const onSync = () => load(false);
     window.addEventListener("psl-sync", onSync);
     return () => {
-      clearInterval(poll);
       clearInterval(tick);
       window.removeEventListener("psl-sync", onSync);
     };
