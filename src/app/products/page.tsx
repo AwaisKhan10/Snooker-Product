@@ -7,11 +7,12 @@ import { useI18n } from "@/i18n/provider";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
-import { SelectField } from "@/components/select-field";
 import { NumberField } from "@/components/number-field";
+import { SelectField } from "@/components/select-field";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
 import { PageShimmer } from "@/components/shimmer";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 
 type Product = {
   id: string;
@@ -21,7 +22,6 @@ type Product = {
   category: string;
   stock: number;
 };
-type Session = { id: string; table: { name: string }; customer?: { name: string } | null; status: string };
 type Summary = {
   stockUnits: number;
   stockCostValue: number;
@@ -32,18 +32,22 @@ type Summary = {
   profit: number;
 };
 
+const emptyForm = { name: "", price: 100, costPrice: 0, category: "Drinks", stock: 20 };
+
 export default function ProductsPage() {
   const { t } = useI18n();
   const toast = useToast();
   const { isAdmin } = useMe();
   const [products, setProducts] = useState<Product[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [form, setForm] = useState({ name: "", price: 100, costPrice: 0, category: "Drinks", stock: 20 });
-  const [sessionId, setSessionId] = useState("");
+  const [form, setForm] = useState(emptyForm);
   const [open, setOpen] = useState(false);
+  const [editFor, setEditFor] = useState<Product | null>(null);
+  const [sellFor, setSellFor] = useState<Product | null>(null);
+  const [sellQty, setSellQty] = useState(1);
+  const [sellMethod, setSellMethod] = useState<PaymentMethod>("CASH");
   const [saving, setSaving] = useState(false);
-  const [sellingId, setSellingId] = useState<string | null>(null);
+  const [selling, setSelling] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -53,20 +57,49 @@ export default function ProductsPage() {
       const d = await api<{ products: Product[]; summary: Summary }>("/api/products");
       setProducts(d.products);
       setSummary(d.summary);
-      setSessions((await api<{ sessions: Session[] }>("/api/sessions?status=ACTIVE")).sessions);
     } finally {
       setLoading(false);
     }
   }
   useEffect(() => { load(); }, []);
 
-  async function addProduct() {
+  function openAdd() {
+    setEditFor(null);
+    setForm(emptyForm);
+    setOpen(true);
+  }
+
+  function openEdit(p: Product) {
+    setEditFor(p);
+    setForm({
+      name: p.name,
+      price: p.price,
+      costPrice: p.costPrice || 0,
+      category: p.category,
+      stock: p.stock,
+    });
+    setOpen(true);
+  }
+
+  function openSell(p: Product) {
+    setSellFor(p);
+    setSellQty(1);
+    setSellMethod("CASH");
+  }
+
+  async function saveProduct() {
     if (!form.name.trim()) return;
     setSaving(true);
     try {
-      await api("/api/products", { method: "POST", body: JSON.stringify(form) });
-      toast(t.common.saved);
-      setForm({ name: "", price: 100, costPrice: 0, category: "Drinks", stock: 20 });
+      if (editFor) {
+        await api(`/api/products/${editFor.id}`, { method: "PATCH", body: JSON.stringify(form) });
+        toast(t.common.updated);
+      } else {
+        await api("/api/products", { method: "POST", body: JSON.stringify(form) });
+        toast(t.common.saved);
+      }
+      setForm(emptyForm);
+      setEditFor(null);
       setOpen(false);
       load();
     } catch (e) {
@@ -74,6 +107,41 @@ export default function ProductsPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function confirmSell() {
+    if (!sellFor) return;
+    setSelling(true);
+    try {
+      await api("/api/products/sell", {
+        method: "POST",
+        body: JSON.stringify({
+          productId: sellFor.id,
+          quantity: Math.max(1, sellQty),
+          method: sellMethod,
+        }),
+      });
+      toast(`${t.products.sold}: ${sellFor.name} · ${money(sellFor.price * Math.max(1, sellQty))}`);
+      setSellFor(null);
+      load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t.common.failed);
+    } finally {
+      setSelling(false);
+    }
+  }
+
+  function methodLabel(method: string) {
+    const key = method.toUpperCase() as PaymentMethod;
+    const map: Record<PaymentMethod, string> = {
+      CASH: t.payment.cash,
+      EASYPAISA: t.payment.easypaisa,
+      JAZZCASH: t.payment.jazzcash,
+      CARD: t.payment.card,
+      BANK: t.payment.bank,
+      OTHER: t.payment.other,
+    };
+    return map[key] ?? method;
   }
 
   if (loading && products.length === 0) {
@@ -89,7 +157,7 @@ export default function ProductsPage() {
       <div className="page-head">
         <h1 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl">{t.products.title}</h1>
         {isAdmin ? (
-          <LoadingButton className="btn-gold" onClick={() => setOpen(true)}>{t.products.add}</LoadingButton>
+          <LoadingButton className="btn-gold" onClick={openAdd}>{t.products.add}</LoadingButton>
         ) : null}
       </div>
 
@@ -119,16 +187,6 @@ export default function ProductsPage() {
         </div>
       ) : null}
 
-      <label className="grid gap-1 text-sm mb-4 max-w-sm">
-        {t.nav.activeSessions}
-        <SelectField value={sessionId} onChange={(e) => setSessionId(e.target.value)}>
-          <option value="">—</option>
-          {sessions.map((s) => (
-            <option key={s.id} value={s.id}>{s.table.name} · {s.customer?.name ?? "Walk-in"}</option>
-          ))}
-        </SelectField>
-      </label>
-
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {products.map((p) => (
           <div key={p.id} className="kpi">
@@ -139,45 +197,34 @@ export default function ProductsPage() {
               {t.products.costPrice}: {money(p.costPrice || 0)}
             </div>
             <div className="flex flex-col gap-2">
-              <LoadingButton
-                className="btn-felt w-full"
-                disabled={!sessionId}
-                loading={sellingId === p.id}
-                onClick={async () => {
-                  setSellingId(p.id);
-                  try {
-                    await api("/api/products/sell", { method: "POST", body: JSON.stringify({ productId: p.id, sessionId, quantity: 1 }) });
-                    toast(t.common.saved);
-                    load();
-                  } catch (e) {
-                    toast(e instanceof Error ? e.message : t.common.failed);
-                  } finally {
-                    setSellingId(null);
-                  }
-                }}
-              >
+              <LoadingButton className="btn-felt w-full" onClick={() => openSell(p)}>
                 {t.products.sell}
               </LoadingButton>
               {isAdmin ? (
-                <LoadingButton
-                  className="btn-danger w-full"
-                  loading={deletingId === p.id}
-                  onClick={async () => {
-                    if (!confirm(t.common.confirmDelete)) return;
-                    setDeletingId(p.id);
-                    try {
-                      await api(`/api/products/${p.id}`, { method: "DELETE" });
-                      toast(t.common.deleted);
-                      load();
-                    } catch (e) {
-                      toast(e instanceof Error ? e.message : t.common.failed);
-                    } finally {
-                      setDeletingId(null);
-                    }
-                  }}
-                >
-                  {t.common.delete}
-                </LoadingButton>
+                <>
+                  <LoadingButton className="btn-ghost w-full" onClick={() => openEdit(p)}>
+                    {t.common.edit}
+                  </LoadingButton>
+                  <LoadingButton
+                    className="btn-danger w-full"
+                    loading={deletingId === p.id}
+                    onClick={async () => {
+                      if (!confirm(t.common.confirmDelete)) return;
+                      setDeletingId(p.id);
+                      try {
+                        await api(`/api/products/${p.id}`, { method: "DELETE" });
+                        toast(t.common.deleted);
+                        load();
+                      } catch (e) {
+                        toast(e instanceof Error ? e.message : t.common.failed);
+                      } finally {
+                        setDeletingId(null);
+                      }
+                    }}
+                  >
+                    {t.common.delete}
+                  </LoadingButton>
+                </>
               ) : null}
             </div>
           </div>
@@ -186,12 +233,25 @@ export default function ProductsPage() {
 
       <FormDialog
         open={open}
-        title={t.products.add}
-        onClose={() => setOpen(false)}
+        title={editFor ? t.common.edit : t.products.add}
+        onClose={() => {
+          setOpen(false);
+          setEditFor(null);
+        }}
         footer={
           <>
-            <LoadingButton className="btn-ghost" onClick={() => setOpen(false)}>{t.session.cancel}</LoadingButton>
-            <LoadingButton className="btn-gold" loading={saving} onClick={addProduct}>{t.common.save}</LoadingButton>
+            <LoadingButton
+              className="btn-ghost"
+              onClick={() => {
+                setOpen(false);
+                setEditFor(null);
+              }}
+            >
+              {t.session.cancel}
+            </LoadingButton>
+            <LoadingButton className="btn-gold" loading={saving} onClick={saveProduct}>
+              {t.common.save}
+            </LoadingButton>
           </>
         }
       >
@@ -210,6 +270,49 @@ export default function ProductsPage() {
         <label className="grid gap-1 text-sm">{t.products.stock}
           <NumberField value={form.stock} onChange={(n) => setForm({ ...form, stock: Math.max(0, n) })} />
         </label>
+      </FormDialog>
+
+      <FormDialog
+        open={!!sellFor}
+        title={t.products.sellTitle}
+        onClose={() => setSellFor(null)}
+        footer={
+          <>
+            <LoadingButton className="btn-ghost" onClick={() => setSellFor(null)}>
+              {t.session.cancel}
+            </LoadingButton>
+            <LoadingButton className="btn-gold" loading={selling} onClick={confirmSell}>
+              {t.products.confirmSell}
+            </LoadingButton>
+          </>
+        }
+      >
+        {sellFor ? (
+          <>
+            <p className="text-sm" style={{ color: "var(--muted)" }}>{t.products.sellHint}</p>
+            <div className="font-bold text-lg">{sellFor.name}</div>
+            <div className="text-[#d4af37] text-xl">
+              {money(sellFor.price * Math.max(1, sellQty))}
+            </div>
+            <label className="grid gap-1 text-sm">{t.products.qty}
+              <NumberField
+                min={1}
+                value={sellQty}
+                onChange={(n) => setSellQty(Math.max(1, Math.floor(n) || 1))}
+              />
+            </label>
+            <label className="grid gap-1 text-sm">{t.payment.method}
+              <SelectField
+                value={sellMethod}
+                onChange={(e) => setSellMethod(e.target.value as PaymentMethod)}
+              >
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m}>{methodLabel(m)}</option>
+                ))}
+              </SelectField>
+            </label>
+          </>
+        ) : null}
       </FormDialog>
     </AppShell>
   );

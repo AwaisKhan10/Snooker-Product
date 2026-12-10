@@ -15,7 +15,8 @@ import { api } from "@/lib/client-api";
 import { calculateBill, formatDuration, type BillingMethod } from "@/lib/billing";
 import { money } from "@/lib/format";
 
-const TABLE_TONES: SnookerTableTone[] = ["green", "green", "blue", "green"];
+/** Idle / available tables — each seat gets a distinct felt color. */
+const TABLE_TONES: SnookerTableTone[] = ["green", "blue", "purple", "teal"];
 
 type Dash = {
   kpis: Record<string, number>;

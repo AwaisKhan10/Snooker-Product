@@ -147,6 +147,29 @@ export default function PaymentsPage() {
 
   const todayMyCollection = useMemo(() => todayCash + todayEasypaisa, [todayCash, todayEasypaisa]);
 
+  /** Product share of today’s payments (so owner can settle with staff). */
+  const todayProductSales = useMemo(() => {
+    let total = 0;
+    for (const p of scopedPayments) {
+      const session = p.session;
+      const amount = Number(p.amount) || 0;
+      // Direct POS sale (no table) — full amount is product
+      if (!session) {
+        total += amount;
+        continue;
+      }
+      const extras = (session.sales ?? []).reduce((s, line) => s + Number(line.total || 0), 0);
+      if (extras <= 0) continue;
+      const final = Number(session.finalAmount) || 0;
+      if (final <= 0) {
+        total += Math.min(amount, extras);
+      } else {
+        total += amount * (extras / final);
+      }
+    }
+    return roundMoney(total);
+  }, [scopedPayments]);
+
   const editSession = editFor?.session ?? null;
   const editExtras = useMemo(
     () => (editSession?.sales ?? []).reduce((sum, line) => sum + Number(line.total || 0), 0),
@@ -196,7 +219,7 @@ export default function PaymentsPage() {
       <h2 className="font-semibold mb-3">
         {`${t.payment.myCollections} · ${t.reports.today}`}
       </h2>
-      <div className="grid grid-cols-1 gap-3 mb-6 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 mb-6 sm:grid-cols-2 lg:grid-cols-4">
         <div className="kpi">
           <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
             {t.payment.todayMyCollection}
@@ -214,6 +237,12 @@ export default function PaymentsPage() {
             {t.payment.easypaisa}
           </div>
           <div className="text-xl sm:text-2xl font-bold mt-1">{money(todayEasypaisa)}</div>
+        </div>
+        <div className="kpi">
+          <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            {t.payment.productSalesToday}
+          </div>
+          <div className="text-xl sm:text-2xl font-bold mt-1 text-[#7dcea0]">{money(todayProductSales)}</div>
         </div>
       </div>
 
@@ -271,8 +300,8 @@ export default function PaymentsPage() {
                     {format(new Date(p.createdAt), "hh:mm:ss a")}
                   </div>
                 </td>
-                <td>{p.customer?.name ?? "—"}</td>
-                <td>{p.session?.table.name ?? "—"}</td>
+                <td>{p.customer?.name ?? (p.session ? "—" : t.products.posLabel)}</td>
+                <td>{p.session?.table.name ?? t.products.posLabel}</td>
                 <td>{money(p.amount)}</td>
                 <td>{methodLabel(t, p.method)}</td>
                 <td>

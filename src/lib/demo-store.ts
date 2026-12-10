@@ -162,6 +162,8 @@ type Payment = {
   amount: number;
   method: string;
   createdAt: string;
+  /** Direct POS sale (no table session). */
+  saleId?: string | null;
 };
 type Expense = { id: string; category: string; amount: number; note: string | null; date: string; userId: string };
 type Staff = {
@@ -344,6 +346,9 @@ function normalizeStore(store: Store): Store {
   for (const p of store.products) {
     if (typeof p.costPrice !== "number" || Number.isNaN(p.costPrice)) p.costPrice = 0;
   }
+  for (const pay of store.payments) {
+    if (pay.saleId === undefined) pay.saleId = null;
+  }
   for (const sale of store.sales) {
     if (typeof sale.unitCost !== "number" || Number.isNaN(sale.unitCost)) {
       const product = store.products.find((p) => p.id === sale.productId);
@@ -388,6 +393,28 @@ function sessionRevenueSplit(session: Session) {
   const snookerCollected = Math.min(paid, snookerBill);
   const productCollected = Math.max(0, roundMoney(paid - snookerCollected));
   return { snookerBill, extras, snookerCollected, productCollected };
+}
+
+/** Undo a walk-in / POS product sale linked to a payment. */
+function reverseDirectSale(store: Store, payment: Payment) {
+  const saleId = payment.saleId;
+  if (!saleId) return null;
+  const sale = store.sales.find((s) => s.id === saleId);
+  if (!sale) return null;
+  const product = store.products.find((p) => p.id === sale.productId);
+  if (product) product.stock += sale.quantity;
+  store.sales = store.sales.filter((s) => s.id !== saleId);
+  return structuredClone(sale);
+}
+
+function directProductPaymentsInRange(store: Store, from: Date, to: Date) {
+  return store.payments
+    .filter((p) => {
+      if (p.sessionId) return false;
+      const d = new Date(p.createdAt);
+      return d >= from && d <= to;
+    })
+    .reduce((s, p) => s + p.amount, 0);
 }
 
 /** Server/Firestore: inject store for this request. Pass null to force a fresh seed. */
@@ -646,6 +673,7 @@ function dashboard(preset: DatePreset = "today") {
     snookerRevenue += split.snookerCollected;
     productRevenue += split.productCollected;
   }
+  productRevenue += directProductPaymentsInRange(store, from, to);
   snookerRevenue = roundMoney(snookerRevenue);
   productRevenue = roundMoney(productRevenue);
   const expenses = store.expenses
@@ -881,6 +909,7 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
     snookerRevenue += split.snookerCollected;
     productRevenue += split.productCollected;
   }
+  productRevenue += directProductPaymentsInRange(store, range.from, range.to);
   snookerRevenue = roundMoney(snookerRevenue);
   productRevenue = roundMoney(productRevenue);
   const paymentByMethodMap = new Map<string, number>();
@@ -1273,10 +1302,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
 
     if (!product) return fail("Product not found");
     const unitPrice = manualName && Number.isFinite(manualPrice) ? manualPrice : product.price;
+    const sessionId = body.sessionId ? String(body.sessionId) : null;
+    if (sessionId && !store.sessions.some((s) => s.id === sessionId)) {
+      return fail("Session not found");
+    }
     const sale: Sale = {
       id: nid("sale"),
       productId: product.id,
-      sessionId: body.sessionId ? String(body.sessionId) : null,
+      sessionId,
       quantity: qty,
       unitPrice,
       unitCost: product.costPrice || 0,
@@ -1285,8 +1318,26 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     };
     store.sales.push(sale);
     product.stock = Math.max(0, product.stock - qty);
+
+    // Direct POS (no table game) — record payment so owner/staff collections stay accurate
+    let payment: Payment | null = null;
+    if (!sessionId) {
+      payment = {
+        id: nid("pay"),
+        sessionId: null,
+        customerId: null,
+        userId: user.id,
+        amount: sale.total,
+        method: normalizePaymentMethod(body.method || body.paymentMethod || "CASH"),
+        createdAt: iso(new Date()),
+        saleId: sale.id,
+      };
+      store.payments.unshift(payment);
+      log(`${user.name} POS sold ${product.name} ×${qty} · Rs.${sale.total}`);
+    }
+
     persist();
-    return ok({ sale });
+    return ok({ sale, payment });
   }
   if (path === "/api/products/sell" && method === "DELETE") {
     const saleId = String(body.saleId || body.id || "");
@@ -1301,6 +1352,21 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ ok: true });
   }
   const productMatch = path.match(/^\/api\/products\/([^/]+)$/);
+  if (productMatch && method === "PATCH") {
+    if (user.role !== "ADMIN") return fail("Admin only");
+    const id = productMatch[1];
+    if (id === "sell") return fail("Invalid product");
+    const product = store.products.find((p) => p.id === id);
+    if (!product) return fail("Product not found");
+    if (body.name != null) product.name = String(body.name).trim() || product.name;
+    if (body.price != null) product.price = Math.max(0, Number(body.price) || 0);
+    if (body.costPrice != null) product.costPrice = Math.max(0, Number(body.costPrice) || 0);
+    if (body.category != null) product.category = String(body.category || product.category);
+    if (body.stock != null) product.stock = Math.max(0, Number(body.stock) || 0);
+    log(`${user.name} updated product ${product.name}`);
+    persist();
+    return ok({ product });
+  }
   if (productMatch && method === "DELETE") {
     if (user.role !== "ADMIN") return fail("Admin only");
     const id = productMatch[1];
@@ -1890,6 +1956,8 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           );
           session.debtBucket = resolveDebtBucket(session.pendingAmount, "PENDING");
         }
+      } else {
+        reverseDirectSale(store, payment);
       }
       log(`${user.name} undid payment Rs.${amount} → back to pending`);
       persist();
@@ -1987,12 +2055,17 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     if (sid) {
       archiveBillDeletion(sid, `Deleted payment Rs.${payment.amount} and related bill`);
     } else {
+      const reversed = reverseDirectSale(store, payment);
       pushDeleted({
         kind: "BILL",
-        title: `${customerById(payment.customerId)?.name ?? "Walk-in"} · payment`,
-        summary: `Deleted payment Rs.${payment.amount}`,
+        title: `${reversed?.product?.name ?? "POS"} · payment`,
+        summary: `Deleted POS payment Rs.${payment.amount}`,
         amount: payment.amount,
-        payload: { payments: [structuredClone(payment)], session: null, sales: [] },
+        payload: {
+          payments: [structuredClone(payment)],
+          session: null,
+          sales: reversed ? [reversed] : [],
+        },
       });
     }
     store.payments = store.payments.filter((p) => p.id !== id && p.sessionId !== sid);
@@ -2409,7 +2482,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         games += split.snookerCollected * share;
         retail += split.productCollected * share;
       } else {
-        games += p.amount;
+        retail += p.amount;
       }
     }
     const expenses = store.expenses

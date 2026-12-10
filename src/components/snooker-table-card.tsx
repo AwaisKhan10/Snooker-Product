@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-export type SnookerTableTone = "green" | "blue" | "black" | "amber" | "slate";
+export type SnookerTableTone = "green" | "blue" | "amber" | "teal" | "purple" | "black" | "slate";
 
 type Props = {
   number: number | string;

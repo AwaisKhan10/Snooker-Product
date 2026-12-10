@@ -25,7 +25,8 @@ type Table = {
 };
 
 const emptyForm = { name: "", type: "Standard", hourlyRate: 600, notes: "", status: "AVAILABLE" };
-const TABLE_TONES: SnookerTableTone[] = ["green", "green", "blue", "green"];
+/** Idle / available tables — each seat gets a distinct felt color. */
+const TABLE_TONES: SnookerTableTone[] = ["green", "blue", "purple", "teal"];
 
 export default function TablesPage() {
   const { t } = useI18n();

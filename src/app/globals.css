@@ -528,6 +528,18 @@ table.data th {
     linear-gradient(180deg, #8a6a1f 0%, #5c440d 55%, #3a2b08 100%);
 }
 
+.snooker-table--teal .snooker-table__felt {
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.1), transparent 50%),
+    linear-gradient(180deg, #1a9a8a 0%, #0d6b60 55%, #084840 100%);
+}
+
+.snooker-table--purple .snooker-table__felt {
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.1), transparent 50%),
+    linear-gradient(180deg, #6b4aa0 0%, #4a2f78 55%, #2f1c52 100%);
+}
+
 .snooker-table--slate .snooker-table__felt {
   background:
     radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 50%),
