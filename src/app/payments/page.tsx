@@ -102,10 +102,11 @@ export default function PaymentsPage() {
     );
   };
 
+  /** Same layout for owner + staff: today's payments only (owner = all staff today). */
   const visiblePayments = useMemo(() => {
-    if (isAdmin) return payments;
-    // Staff: only their own collections from today
-    return payments.filter((p) => p.user.name === me?.name && isToday(p.createdAt));
+    const today = payments.filter((p) => isToday(p.createdAt));
+    if (isAdmin) return today;
+    return today.filter((p) => p.user.name === me?.name);
   }, [payments, isAdmin, me?.name]);
 
   const filteredPayments = useMemo(() => {
@@ -119,34 +120,23 @@ export default function PaymentsPage() {
     return rows;
   }, [visiblePayments, filterMethod, sortOrder]);
 
-  /** Staff + owner hisaab: today's Cash / EasyPaisa always as separate cards. */
-  const todayPayments = useMemo(() => {
-    if (isAdmin) return payments.filter((p) => isToday(p.createdAt));
-    return visiblePayments;
-  }, [payments, visiblePayments, isAdmin]);
-
   const todayCash = useMemo(
     () =>
-      todayPayments
+      visiblePayments
         .filter((p) => p.method.toUpperCase() === "CASH")
         .reduce((s, p) => s + Number(p.amount || 0), 0),
-    [todayPayments],
+    [visiblePayments],
   );
 
   const todayEasypaisa = useMemo(
     () =>
-      todayPayments
+      visiblePayments
         .filter((p) => p.method.toUpperCase() === "EASYPAISA")
         .reduce((s, p) => s + Number(p.amount || 0), 0),
-    [todayPayments],
+    [visiblePayments],
   );
 
   const todayMyCollection = useMemo(() => todayCash + todayEasypaisa, [todayCash, todayEasypaisa]);
-
-  const collectedTotal = useMemo(
-    () => visiblePayments.reduce((sum, p) => sum + Number(p.amount || 0), 0),
-    [visiblePayments],
-  );
 
   const editSession = editFor?.session ?? null;
   const editExtras = useMemo(
@@ -194,27 +184,10 @@ export default function PaymentsPage() {
         </LoadingButton>
       </div>
 
-      {isAdmin ? (
-        <div className="grid grid-cols-2 gap-3 mb-4">
-          <div className="kpi">
-            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-              {t.payment.collectedTotal}
-            </div>
-            <div className="text-xl sm:text-2xl font-bold mt-1 text-[#d4af37]">{money(collectedTotal)}</div>
-          </div>
-          <div className="kpi">
-            <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-              {t.payment.paymentCount}
-            </div>
-            <div className="text-xl sm:text-2xl font-bold mt-1">{visiblePayments.length}</div>
-          </div>
-        </div>
-      ) : null}
-
       <h2 className="font-semibold mb-3">
         {`${t.payment.myCollections} · ${t.reports.today}`}
       </h2>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+      <div className="grid grid-cols-1 gap-3 mb-6 sm:grid-cols-3">
         <div className="kpi">
           <div className="text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
             {t.payment.todayMyCollection}

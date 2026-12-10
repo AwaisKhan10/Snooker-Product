@@ -192,8 +192,17 @@ function ReportsInner() {
 
   const filteredMethods = useMemo(() => {
     const rows = report?.paymentByMethod ?? [];
-    if (!methodFilter) return rows;
-    return rows.filter((r) => r.method === methodFilter);
+    const map = new Map(rows.map((r) => [r.method.toUpperCase(), r.amount]));
+    // Always show Cash + EasyPaisa (0 PKR if nothing received)
+    for (const m of ["CASH", "EASYPAISA"] as const) {
+      if (!map.has(m)) map.set(m, 0);
+    }
+    const merged = [...map.entries()].map(([method, amount]) => ({ method, amount }));
+    // Stable order: Cash, EasyPaisa, then others by amount
+    const rank = (m: string) => (m === "CASH" ? 0 : m === "EASYPAISA" ? 1 : 2);
+    merged.sort((a, b) => rank(a.method) - rank(b.method) || b.amount - a.amount);
+    if (!methodFilter) return merged;
+    return merged.filter((r) => r.method === methodFilter);
   }, [report, methodFilter]);
 
   const filteredPayments = useMemo(() => {
