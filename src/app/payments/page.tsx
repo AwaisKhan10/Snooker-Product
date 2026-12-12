@@ -11,6 +11,7 @@ import { useI18n } from "@/i18n/provider";
 import { api } from "@/lib/client-api";
 import { money } from "@/lib/format";
 import { applyAdjustments, formatDurationHuman, roundMoney } from "@/lib/billing";
+import { isClubToday } from "@/lib/dates";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/payments";
 import { useToast } from "@/components/toast";
 import { LoadingButton } from "@/components/loading-button";
@@ -93,22 +94,12 @@ export default function PaymentsPage() {
   }
   useEffect(() => { load(); }, []);
 
-  const isToday = (iso: string) => {
-    const d = new Date(iso);
-    const now = new Date();
-    return (
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate()
-    );
-  };
-
   const isOwnerPayment = (p: Payment) =>
     p.user.role === "ADMIN" || /owner|admin/i.test(p.user.name);
 
-  /** Today’s payments — same for owner + staff. */
+  /** Today’s payments — club day rolls at 6:00 AM Pakistan time. */
   const visiblePayments = useMemo(
-    () => payments.filter((p) => isToday(p.createdAt)),
+    () => payments.filter((p) => isClubToday(p.createdAt)),
     [payments],
   );
 

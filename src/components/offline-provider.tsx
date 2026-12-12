@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { hasLocalClubCache, snapshotDemoStore } from "@/lib/demo-store";
 import { isBrowserOnline, subscribeOnline } from "@/lib/offline/status";
 import { isOfflineDirty, reconcileClubSync } from "@/lib/offline/sync";
 
@@ -60,6 +61,15 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     setOnline(isBrowserOnline());
     refreshDirty();
     registerServiceWorker();
+
+    // Warm local club DB immediately so floor ops work with zero network
+    if (hasLocalClubCache()) {
+      try {
+        snapshotDemoStore();
+      } catch {
+        /* ignore */
+      }
+    }
 
     let lastSyncAt = 0;
     const syncThrottled = () => {

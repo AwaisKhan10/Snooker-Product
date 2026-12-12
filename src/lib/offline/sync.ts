@@ -9,7 +9,13 @@ import {
 import { OFFLINE_DIRTY_KEY, OFFLINE_SYNCED_AT_KEY } from "@/lib/offline/keys";
 import { isBrowserOnline } from "@/lib/offline/status";
 
-type SyncPull = { store: ReturnType<typeof snapshotDemoStore>; updatedAt: string };
+type SyncPull = {
+  store: ReturnType<typeof snapshotDemoStore>;
+  updatedAt: string;
+  weight?: number;
+};
+
+const REMOTE_WEIGHT_KEY = "sc_remote_weight";
 
 function markDirty(dirty: boolean) {
   if (typeof window === "undefined") return;
@@ -38,6 +44,27 @@ export function clearOfflineDirty() {
   markDirty(false);
 }
 
+function rememberRemoteWeight(weight: number) {
+  try {
+    if (Number.isFinite(weight) && weight >= 0) {
+      localStorage.setItem(REMOTE_WEIGHT_KEY, String(Math.floor(weight)));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function localHistoryWeight(store: ReturnType<typeof snapshotDemoStore>) {
+  return (
+    (store.payments?.length ?? 0) +
+    (store.sessions?.length ?? 0) +
+    (store.products?.length ?? 0) +
+    (store.customers?.length ?? 0) +
+    (store.sales?.length ?? 0) +
+    (store.expenses?.length ?? 0)
+  );
+}
+
 async function clubFetch<T>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await fetch("/api/club", {
     method: "POST",
@@ -57,6 +84,7 @@ export async function pullClubSync(): Promise<boolean> {
   const data = await clubFetch<SyncPull>("/api/sync", "GET");
   if (!data?.store) return false;
   hydrateDemoStore(data.store);
+  rememberRemoteWeight(data.weight ?? localHistoryWeight(data.store));
   try {
     localStorage.setItem(OFFLINE_SYNCED_AT_KEY, data.updatedAt || new Date().toISOString());
   } catch {
@@ -65,13 +93,18 @@ export async function pullClubSync(): Promise<boolean> {
   return true;
 }
 
-/** Upload local club DB to Firestore (keeps offline work). */
+/**
+ * Upload local club DB to Firestore.
+ * Server ALWAYS merges with Firebase (never replaces) — safe for production.
+ */
 export async function pushClubSync(): Promise<boolean> {
   if (!isBrowserOnline()) return false;
   if (!hasLocalClubCache()) return false;
   const store = snapshotDemoStore();
-  await clubFetch("/api/sync", "PUT", { store });
+  const result = await clubFetch<{ weight?: number }>("/api/sync", "PUT", { store });
   clearOfflineDirty();
+  if (typeof result.weight === "number") rememberRemoteWeight(result.weight);
+  else rememberRemoteWeight(localHistoryWeight(store));
   try {
     localStorage.setItem(OFFLINE_SYNCED_AT_KEY, new Date().toISOString());
   } catch {
@@ -81,13 +114,18 @@ export async function pushClubSync(): Promise<boolean> {
 }
 
 /**
- * When Wi‑Fi returns: push local offline changes first, then refresh from server.
- * Offline edits win so floor bills are never lost.
+ * When Wi‑Fi returns: push local offline changes (server merges — never wipes),
+ * then refresh from server so this browser has full history.
  */
 export async function reconcileClubSync(): Promise<"synced" | "skipped" | "error"> {
   if (!isBrowserOnline()) return "skipped";
   try {
-    if (isOfflineDirty() && hasLocalClubCache()) {
+    if (!hasLocalClubCache()) {
+      await pullClubSync();
+      clearOfflineDirty();
+      return "synced";
+    }
+    if (isOfflineDirty()) {
       await pushClubSync();
     }
     await pullClubSync();

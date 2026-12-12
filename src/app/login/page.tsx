@@ -1,13 +1,34 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { useI18n } from "@/i18n/provider";
 import { SelectField } from "@/components/select-field";
 import { ClubLogo } from "@/components/club-logo";
+import { demoLogin, hasLocalClubCache, snapshotDemoStore } from "@/lib/demo-store";
 import { cacheOfflineUser } from "@/lib/offline/session-cache";
+import { isBrowserOnline, subscribeOnline } from "@/lib/offline/status";
 import { pullClubSync } from "@/lib/offline/sync";
+
+const PREFETCH_ROUTES = [
+  "/",
+  "/tables",
+  "/payments",
+  "/pending",
+  "/qarza",
+  "/products",
+  "/customers",
+  "/memberships",
+  "/memberships/scan",
+];
+
+function warmPrefetch() {
+  if (typeof window === "undefined") return;
+  for (const path of PREFETCH_ROUTES) {
+    void fetch(path, { credentials: "same-origin" }).catch(() => undefined);
+  }
+}
 
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
@@ -17,24 +38,61 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [online, setOnline] = useState(true);
+
+  useEffect(() => {
+    setOnline(isBrowserOnline());
+    return subscribeOnline(setOnline);
+  }, []);
+
+  async function loginOffline() {
+    if (!hasLocalClubCache()) {
+      throw new Error(t.common.offlineNeedCache);
+    }
+    // Ensure local DB is loaded (users + passwords live in the cached club store)
+    snapshotDemoStore();
+    const user = demoLogin(email, password);
+    cacheOfflineUser(user);
+    return user;
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : t.login.error);
-      if (data.user) cacheOfflineUser(data.user);
-      // Prime local club DB so the floor keeps working if Wi‑Fi drops later
-      void pullClubSync().catch(() => undefined);
-      router.push("/");
-      router.refresh();
+      if (!online) {
+        await loginOffline();
+        router.push("/");
+        router.refresh();
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : t.login.error);
+        if (data.user) cacheOfflineUser(data.user);
+        // Prime local club DB so the floor keeps working if Wi‑Fi drops later
+        void pullClubSync()
+          .then(() => warmPrefetch())
+          .catch(() => undefined);
+        router.push("/");
+        router.refresh();
+      } catch (err) {
+        // Network looks "online" but request failed — try local club cache login
+        if (hasLocalClubCache()) {
+          await loginOffline();
+          router.push("/");
+          router.refresh();
+          return;
+        }
+        throw err;
+      }
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : t.login.error);
     } finally {
@@ -93,6 +151,11 @@ export default function LoginPage() {
               <option value="ur">اردو</option>
             </SelectField>
           </div>
+          {!online ? (
+            <p className="mb-3 text-xs rounded-md px-2 py-1.5" style={{ background: "color-mix(in oklab, #d4af37 18%, transparent)", color: "var(--muted)" }}>
+              {t.common.offlineLoginHint}
+            </p>
+          ) : null}
           <label className="grid gap-1 mb-3 text-sm">
             {t.login.email}
             <input

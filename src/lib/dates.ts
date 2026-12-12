@@ -1,12 +1,8 @@
 import {
   startOfDay,
-  endOfDay,
   startOfWeek,
   endOfWeek,
   startOfMonth,
-  endOfMonth,
-  startOfYear,
-  endOfYear,
   subDays,
   differenceInCalendarDays,
   eachDayOfInterval,
@@ -123,13 +119,106 @@ export function periodBucketSeeds(
 }
 
 export function periodBucketKey(mode: PeriodMode, d: Date, from: Date, to: Date): string {
-  if (mode === "weekday") return weekdayKey(d);
-  if (mode === "month") return monthKey(d);
-  if (mode === "year") return String(d.getFullYear());
+  if (mode === "weekday") return clubWeekdayKey(d);
+  if (mode === "month") {
+    const { month } = clubBusinessDateParts(d);
+    return MONTH_KEYS[month - 1]!;
+  }
+  if (mode === "year") return String(clubBusinessDateParts(d).year);
   const days = Math.max(1, differenceInCalendarDays(to, from) + 1);
   if (days <= 2) return format(d, "yyyy-MM-dd-HH");
-  if (days <= 45) return format(d, "yyyy-MM-dd");
-  return format(d, "yyyy-MM");
+  if (days <= 45) return clubDayKey(d);
+  const { year, month } = clubBusinessDateParts(d);
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+/** Club floor timezone (Peshawar). PKT has no DST — fixed UTC+5. */
+export const CLUB_TIMEZONE = "Asia/Karachi";
+const CLUB_UTC_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+/**
+ * Club business day rolls at 06:00 Pakistan time (not midnight).
+ * 12:00 AM – 5:59 AM still counts as the previous date.
+ */
+export const CLUB_DAY_START_HOUR = 6;
+
+/** Clock parts in the club timezone (includes hour). */
+export function clubDateParts(d = new Date(), timeZone = CLUB_TIMEZONE) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = Object.fromEntries(
+    fmt
+      .formatToParts(d)
+      .filter((p) => p.type !== "literal")
+      .map((p) => [p.type, p.value]),
+  ) as Record<string, string>;
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+  };
+}
+
+/** Business-day Y-M-D (shifts back one calendar day before 06:00). */
+export function clubBusinessDateParts(d = new Date(), timeZone = CLUB_TIMEZONE) {
+  const p = clubDateParts(d, timeZone);
+  if (p.hour >= CLUB_DAY_START_HOUR) {
+    return { year: p.year, month: p.month, day: p.day };
+  }
+  // Before 6 AM → still previous business date
+  const prev = new Date(Date.UTC(p.year, p.month - 1, p.day) - 86_400_000);
+  return {
+    year: prev.getUTCFullYear(),
+    month: prev.getUTCMonth() + 1,
+    day: prev.getUTCDate(),
+  };
+}
+
+/** YYYY-MM-DD key for the club business day (6 AM rollover). */
+export function clubDayKey(d: Date | string, timeZone = CLUB_TIMEZONE) {
+  const date = typeof d === "string" ? new Date(d) : d;
+  const { year, month, day } = clubBusinessDateParts(date, timeZone);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Weekday of the club business day (for reports). */
+export function clubWeekdayKey(d: Date | string, timeZone = CLUB_TIMEZONE): WeekdayKey {
+  const date = typeof d === "string" ? new Date(d) : d;
+  const { year, month, day } = clubBusinessDateParts(date, timeZone);
+  const noonUtc = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  const sunFirst = noonUtc.getUTCDay();
+  const monFirst = sunFirst === 0 ? 6 : sunFirst - 1;
+  return WEEKDAY_KEYS[monFirst]!;
+}
+
+/** Start of club business day = 06:00 Asia/Karachi on that business date. */
+export function startOfClubDay(d = new Date(), timeZone = CLUB_TIMEZONE) {
+  const { year, month, day } = clubBusinessDateParts(d, timeZone);
+  // 06:00 PKT = 01:00 UTC same calendar date
+  return new Date(Date.UTC(year, month - 1, day, CLUB_DAY_START_HOUR, 0, 0, 0) - CLUB_UTC_OFFSET_MS);
+}
+
+/** End of club business day = next day 05:59:59.999 PKT. */
+export function endOfClubDay(d = new Date(), timeZone = CLUB_TIMEZONE) {
+  return new Date(startOfClubDay(d, timeZone).getTime() + 86_400_000 - 1);
+}
+
+/** True if timestamp falls in the current club business day (after last 6 AM). */
+export function isClubToday(isoOrDate: string | Date, now = new Date()) {
+  const t = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  const ms = t.getTime();
+  return ms >= startOfClubDay(now).getTime() && ms <= endOfClubDay(now).getTime();
 }
 
 export function rangeFromPreset(
@@ -140,24 +229,35 @@ export function rangeFromPreset(
 ) {
   switch (preset) {
     case "today":
-      return { from: startOfDay(now), to: endOfDay(now) };
+      return { from: startOfClubDay(now), to: endOfClubDay(now) };
     case "yesterday": {
-      const y = subDays(now, 1);
-      return { from: startOfDay(y), to: endOfDay(y) };
+      const y = subDays(startOfClubDay(now), 1);
+      return { from: startOfClubDay(y), to: endOfClubDay(y) };
     }
-    case "week":
-      return {
-        from: startOfWeek(now, { weekStartsOn: 1 }),
-        to: endOfWeek(now, { weekStartsOn: 1 }),
-      };
-    case "month":
-      return { from: startOfMonth(now), to: endOfMonth(now) };
-    case "year":
-      return { from: startOfYear(now), to: endOfYear(now) };
+    case "week": {
+      // Monday-start week using business date (6 AM rule)
+      const biz = clubBusinessDateParts(now);
+      const localNoon = new Date(Date.UTC(biz.year, biz.month - 1, biz.day, 7, 0, 0));
+      const mon = startOfWeek(localNoon, { weekStartsOn: 1 });
+      const sun = endOfWeek(localNoon, { weekStartsOn: 1 });
+      return { from: startOfClubDay(mon), to: endOfClubDay(sun) };
+    }
+    case "month": {
+      const { year, month } = clubBusinessDateParts(now);
+      const first = new Date(Date.UTC(year, month - 1, 1, 7, 0, 0));
+      const last = new Date(Date.UTC(year, month, 0, 7, 0, 0));
+      return { from: startOfClubDay(first), to: endOfClubDay(last) };
+    }
+    case "year": {
+      const { year } = clubBusinessDateParts(now);
+      const first = new Date(Date.UTC(year, 0, 1, 7, 0, 0));
+      const last = new Date(Date.UTC(year, 11, 31, 7, 0, 0));
+      return { from: startOfClubDay(first), to: endOfClubDay(last) };
+    }
     case "custom":
       return {
-        from: from ? new Date(from) : startOfDay(now),
-        to: to ? new Date(to) : endOfDay(now),
+        from: from ? new Date(from) : startOfClubDay(now),
+        to: to ? new Date(to) : endOfClubDay(now),
       };
   }
 }

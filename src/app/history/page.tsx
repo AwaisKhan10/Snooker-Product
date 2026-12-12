@@ -13,7 +13,7 @@ import { SelectField } from "@/components/select-field";
 import { PeriodSelect } from "@/components/period-select";
 import { LoadingButton } from "@/components/loading-button";
 import { PageShimmer, SoftRefreshBar } from "@/components/shimmer";
-import type { DatePreset } from "@/lib/dates";
+import { rangeFromPreset, type DatePreset } from "@/lib/dates";
 import { useToast } from "@/components/toast";
 import { useMe } from "@/hooks/use-me";
 
@@ -45,20 +45,9 @@ export default function HistoryPage() {
   const [exporting, setExporting] = useState(false);
 
   function range() {
-    const now = new Date();
-    const start = new Date(now);
-    if (preset === "today") start.setHours(0, 0, 0, 0);
-    if (preset === "yesterday") {
-      start.setDate(start.getDate() - 1);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(start);
-      end.setHours(23, 59, 59, 999);
-      return { from: start.toISOString(), to: end.toISOString() };
-    }
-    if (preset === "week") start.setDate(start.getDate() - 7);
-    if (preset === "month") start.setDate(1);
-    start.setHours(0, 0, 0, 0);
-    return { from: start.toISOString(), to: now.toISOString() };
+    // Club business day rolls at 6:00 AM Pakistan time
+    const { from, to } = rangeFromPreset(preset === "custom" ? "today" : preset);
+    return { from: from.toISOString(), to: to.toISOString() };
   }
 
   async function load() {

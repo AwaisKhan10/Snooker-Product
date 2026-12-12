@@ -45,6 +45,7 @@ export default function ProductsPage() {
   const [editFor, setEditFor] = useState<Product | null>(null);
   const [sellFor, setSellFor] = useState<Product | null>(null);
   const [sellQty, setSellQty] = useState(1);
+  const [sellPrice, setSellPrice] = useState(0);
   const [sellMethod, setSellMethod] = useState<PaymentMethod>("CASH");
   const [saving, setSaving] = useState(false);
   const [selling, setSelling] = useState(false);
@@ -84,6 +85,7 @@ export default function ProductsPage() {
   function openSell(p: Product) {
     setSellFor(p);
     setSellQty(1);
+    setSellPrice(p.price);
     setSellMethod("CASH");
   }
 
@@ -111,17 +113,20 @@ export default function ProductsPage() {
 
   async function confirmSell() {
     if (!sellFor) return;
+    const qty = Math.max(1, sellQty);
+    const unitPrice = Math.max(0, sellPrice);
     setSelling(true);
     try {
       await api("/api/products/sell", {
         method: "POST",
         body: JSON.stringify({
           productId: sellFor.id,
-          quantity: Math.max(1, sellQty),
+          quantity: qty,
+          unitPrice,
           method: sellMethod,
         }),
       });
-      toast(`${t.products.sold}: ${sellFor.name} · ${money(sellFor.price * Math.max(1, sellQty))}`);
+      toast(`${t.products.sold}: ${sellFor.name} · ${money(unitPrice * qty)}`);
       setSellFor(null);
       load();
     } catch (e) {
@@ -291,9 +296,13 @@ export default function ProductsPage() {
           <>
             <p className="text-sm" style={{ color: "var(--muted)" }}>{t.products.sellHint}</p>
             <div className="font-bold text-lg">{sellFor.name}</div>
-            <div className="text-[#d4af37] text-xl">
-              {money(sellFor.price * Math.max(1, sellQty))}
-            </div>
+            <label className="grid gap-1 text-sm">{t.products.salePrice}
+              <NumberField
+                min={0}
+                value={sellPrice}
+                onChange={(n) => setSellPrice(Math.max(0, n))}
+              />
+            </label>
             <label className="grid gap-1 text-sm">{t.products.qty}
               <NumberField
                 min={1}
@@ -301,6 +310,12 @@ export default function ProductsPage() {
                 onChange={(n) => setSellQty(Math.max(1, Math.floor(n) || 1))}
               />
             </label>
+            <div className="text-sm" style={{ color: "var(--muted)" }}>
+              {t.expense.amount}:{" "}
+              <span className="text-[#d4af37] font-bold text-lg">
+                {money(Math.max(0, sellPrice) * Math.max(1, sellQty))}
+              </span>
+            </div>
             <label className="grid gap-1 text-sm">{t.payment.method}
               <SelectField
                 value={sellMethod}

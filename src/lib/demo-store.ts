@@ -6,8 +6,10 @@ import {
   type BillingMethod,
 } from "@/lib/billing";
 import {
+  clubDayKey,
+  clubWeekdayKey,
   rangeFromPreset,
-  weekdayKey,
+  startOfClubDay,
   WEEKDAY_KEYS,
   periodModeFor,
   periodBucketSeeds,
@@ -129,6 +131,84 @@ function resolveCloseContact(
 
 function hasCustomerContact(name: string, phone: string) {
   return Boolean(name.trim() || phone.trim());
+}
+
+/** Pending / partial bills require a real customer name (not Walk-in). */
+function hasPendingCustomerName(name: string) {
+  const n = name.trim();
+  return Boolean(n && n.toLowerCase() !== "walk-in");
+}
+
+function normalizeCustomerName(name: string) {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizeCustomerPhone(phone: string) {
+  return phone.replace(/\D/g, "");
+}
+
+/**
+ * Same name + same phone → same person (pending stacks on one record).
+ * Fully paid with no name stays Walk-in / null.
+ */
+function findOrCreateCustomer(name: string, phone: string | null | undefined): Customer {
+  const store = load();
+  const displayName = name.trim() || "Walk-in";
+  const n = normalizeCustomerName(displayName);
+  const p = normalizeCustomerPhone(phone || "");
+
+  if (n && n !== "walk-in" && p) {
+    const match = store.customers.find(
+      (c) =>
+        normalizeCustomerName(c.name) === n &&
+        normalizeCustomerPhone(c.phone || "") === p,
+    );
+    if (match) {
+      if (displayName && match.name !== displayName) match.name = displayName;
+      if (p && !match.phone) match.phone = phone!.trim();
+      return match;
+    }
+  }
+
+  if (n && n !== "walk-in" && !p) {
+    const match = store.customers.find(
+      (c) =>
+        normalizeCustomerName(c.name) === n &&
+        !normalizeCustomerPhone(c.phone || ""),
+    );
+    if (match) return match;
+  }
+
+  const created = createWalkInCustomer(displayName, p ? (phone || "").trim() || null : null);
+  store.customers.push(created);
+  return created;
+}
+
+/** Attach customer on close: required identity only when pending remains. */
+function attachCustomerOnClose(
+  session: Session,
+  contact: { name: string; phone: string },
+  pendingAmount: number,
+): string | null {
+  if (pendingAmount > 0) {
+    if (!hasPendingCustomerName(contact.name)) {
+      return null; // caller should fail
+    }
+    const customer = findOrCreateCustomer(contact.name, contact.phone || null);
+    session.customerId = customer.id;
+    return customer.id;
+  }
+  // Fully paid — name optional; anonymous = Walk-in / no customer link
+  if (hasPendingCustomerName(contact.name) || contact.phone.trim()) {
+    const customer = findOrCreateCustomer(
+      contact.name || "Walk-in",
+      contact.phone || null,
+    );
+    session.customerId = customer.id;
+    return customer.id;
+  }
+  session.customerId = session.customerId ?? null;
+  return session.customerId;
 }
 
 function isOutstanding(s: Session) {
@@ -450,10 +530,9 @@ function load(): Store {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Store;
-        // Keep club at 4 tables — refresh demo data if older seeds had more.
-        if (Array.isArray(parsed.tables) && parsed.tables.length === 4) {
+        // Any cached club DB is valid — never wipe history just because table count changed.
+        if (parsed && (Array.isArray(parsed.tables) || Array.isArray(parsed.payments) || Array.isArray(parsed.sessions))) {
           memory = normalizeStore(parsed);
-          persist();
           return memory;
         }
       }
@@ -685,8 +764,7 @@ function dashboard(preset: DatePreset = "today") {
   const unpaid = store.sessions.filter((s) => isOutstanding(s));
   const pendingDebts = unpaid.filter((s) => debtBucketOf(s) === "PENDING");
   const qarzaDebts = unpaid.filter((s) => debtBucketOf(s) === "QARZA");
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
+  const todayStart = startOfClubDay();
   const todayPending = pendingDebts.filter((s) => {
     const t = new Date(s.endTime ?? s.startTime);
     return t >= todayStart;
@@ -698,16 +776,16 @@ function dashboard(preset: DatePreset = "today") {
     const d = new Date(from);
     d.setDate(from.getDate() + i);
     if (d > to) break;
-    dailyMap.set(d.toISOString().slice(0, 10), { revenue: 0, customers: new Set() });
+    dailyMap.set(clubDayKey(d), { revenue: 0, customers: new Set() });
   }
   for (const p of store.payments) {
-    const key = new Date(p.createdAt).toISOString().slice(0, 10);
+    const key = clubDayKey(p.createdAt);
     const row = dailyMap.get(key);
     if (!row) continue;
     row.revenue += p.amount;
   }
   for (const s of todaySessions) {
-    const key = new Date(s.startTime).toISOString().slice(0, 10);
+    const key = clubDayKey(s.startTime);
     const row = dailyMap.get(key);
     if (!row || !s.customerId) continue;
     row.customers.add(s.customerId);
@@ -815,7 +893,7 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
   }
   const dayMap = new Map<string, number>();
   for (const s of sessions) {
-    const key = new Date(s.endTime ?? s.startTime).toISOString().slice(0, 10);
+    const key = clubDayKey(s.endTime ?? s.startTime);
     dayMap.set(key, (dayMap.get(key) ?? 0) + s.paidAmount);
   }
   const periodMode: PeriodMode = periodModeFor(preset, range.from, range.to);
@@ -847,7 +925,7 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
     WEEKDAY_KEYS.map((day) => [day, { day, amount: 0, payments: 0, sessions: 0 }]),
   );
   for (const s of sessions) {
-    const key = weekdayKey(new Date(s.endTime ?? s.startTime));
+    const key = clubWeekdayKey(new Date(s.endTime ?? s.startTime));
     const row = byWeekdayMap.get(key)!;
     row.sessions += 1;
   }
@@ -882,11 +960,11 @@ function report(preset: DatePreset, from?: Date, to?: Date) {
   const paymentDayMap = new Map<string, number>();
   for (const p of paymentsInRange) {
     const created = new Date(p.createdAt);
-    const weekKey = weekdayKey(created);
+    const weekKey = clubWeekdayKey(created);
     const row = byWeekdayMap.get(weekKey)!;
     row.amount += p.amount;
     row.payments += 1;
-    const dayKey = created.toISOString().slice(0, 10);
+    const dayKey = clubDayKey(created);
     paymentDayMap.set(dayKey, (paymentDayMap.get(dayKey) ?? 0) + p.amount);
   }
   for (const p of paymentsForPeriod) {
@@ -1191,26 +1269,33 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     return ok({ customers });
   }
   if (path === "/api/customers" && method === "POST") {
-    const customer: Customer = ensureCustomerMembershipFields({
-      id: nid("cus"),
-      name: String(body.name || "Customer"),
-      phone: body.phone ? String(body.phone) : null,
-      email: body.email ? String(body.email) : null,
-      notes: body.notes ? String(body.notes) : null,
-      dateOfBirth: body.dateOfBirth ? String(body.dateOfBirth) : null,
-      createdAt: iso(new Date()),
-      memberCode: newMemberCode(),
-      membershipPlan: null,
-      membershipAmount: 0,
-      membershipStart: null,
-      membershipEnd: null,
-      membershipNotes: null,
-    });
-    store.customers.push(customer);
+    const name = String(body.name || "Customer").trim();
+    const phone = body.phone ? String(body.phone).trim() : null;
+    // Reuse same person when name + phone already exist
+    const existing = findOrCreateCustomer(name, phone);
+    if (body.notes != null) existing.notes = body.notes ? String(body.notes) : null;
+    if (body.email != null) existing.email = body.email ? String(body.email) : null;
     persist();
-    return ok({ customer });
+    return ok({ customer: existing });
   }
   const customerMatch = path.match(/^\/api\/customers\/([^/]+)$/);
+  if (customerMatch && method === "GET") {
+    const customer = store.customers.find((c) => c.id === customerMatch[1]);
+    if (!customer) return fail("Customer not found");
+    ensureCustomerMembershipFields(customer);
+    const sessions = store.sessions
+      .filter((s) => s.customerId === customer.id && s.status === "CLOSED")
+      .slice()
+      .sort((a, b) => +new Date(b.endTime ?? b.startTime) - +new Date(a.endTime ?? a.startTime))
+      .map((s) => ({
+        ...decorateSession(s),
+        sales: sessionSales(s.id),
+      }));
+    return ok({
+      customer: { ...customer, stats: customerStats(customer.id) },
+      sessions,
+    });
+  }
   if (customerMatch && method === "PATCH") {
     if (user.role !== "ADMIN") return fail("Owner only");
     const customer = store.customers.find((c) => c.id === customerMatch[1]);
@@ -1301,7 +1386,13 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     }
 
     if (!product) return fail("Product not found");
-    const unitPrice = manualName && Number.isFinite(manualPrice) ? manualPrice : product.price;
+    const overridePrice = Number(body.unitPrice ?? body.price);
+    const unitPrice =
+      Number.isFinite(overridePrice) && overridePrice >= 0
+        ? overridePrice
+        : manualName && Number.isFinite(manualPrice) && manualPrice >= 0
+          ? manualPrice
+          : product.price;
     const sessionId = body.sessionId ? String(body.sessionId) : null;
     if (sessionId && !store.sessions.some((s) => s.id === sessionId)) {
       return fail("Session not found");
@@ -1498,24 +1589,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       const paidAmount = roundMoney(Number(body.paidAmount || 0));
       const payMethod = normalizePaymentMethod(body.paymentMethod);
       const contact = resolveCloseContact(body, session.customerId);
-      if (!hasCustomerContact(contact.name, contact.phone)) {
-        return fail("Customer name or phone is required to close");
+      const pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
+      // Name required only when something stays pending / partial
+      if (pendingAmount > 0 && !hasPendingCustomerName(contact.name)) {
+        return fail("Customer name is required when payment is pending");
       }
-      // Ensure a customer record exists so qarza / history keep name + phone
-      {
-        const name = contact.name || "Walk-in";
-        const phone = contact.phone || null;
-        if (session.customerId) {
-          const existing = store.customers.find((c) => c.id === session.customerId);
-          if (existing) {
-            if (contact.name) existing.name = name;
-            if (contact.phone) existing.phone = phone;
-          }
-        } else {
-          const created = createWalkInCustomer(name, phone);
-          store.customers.push(created);
-          session.customerId = created.id;
-        }
+      const attached = attachCustomerOnClose(session, contact, pendingAmount);
+      if (pendingAmount > 0 && !attached) {
+        return fail("Customer name is required when payment is pending");
       }
       const end = pause.pausedAt ?? now;
       session.endTime = iso(end);
@@ -1528,7 +1609,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           : null;
       session.finalAmount = finalAmount;
       session.paidAmount = paidAmount;
-      session.pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
+      session.pendingAmount = pendingAmount;
       session.paymentStatus = derivePaymentStatus(finalAmount, paidAmount, discount);
       session.debtBucket = resolveDebtBucket(session.pendingAmount, body.debtBucket);
       session.status = "CLOSED";
@@ -1551,7 +1632,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
         `${user.name} closed ${table?.name ?? "table"}` +
           (session.pendingAmount > 0
             ? ` · ${session.debtBucket.toLowerCase()} Rs.${session.pendingAmount}`
-            : ""),
+            : " · paid"),
       );
       persist();
       return ok({ session: decorateSession(session) });
@@ -1577,23 +1658,14 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       const paidAmount = roundMoney(Number(body.paidAmount || 0));
       const payMethod = normalizePaymentMethod(body.paymentMethod);
       const contact = resolveCloseContact(body, session.customerId);
-      if (!hasCustomerContact(contact.name, contact.phone)) {
-        return fail("Customer name or phone is required for next game / pending");
+      const pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
+      // Next game with loser-behind always needs a name so pending stacks on one person
+      if (pendingAmount > 0 && !hasPendingCustomerName(contact.name)) {
+        return fail("Customer name is required for next game / pending");
       }
-      {
-        const name = contact.name || "Walk-in";
-        const phone = contact.phone || null;
-        if (session.customerId) {
-          const existing = store.customers.find((c) => c.id === session.customerId);
-          if (existing) {
-            if (contact.name) existing.name = name;
-            if (contact.phone) existing.phone = phone;
-          }
-        } else {
-          const created = createWalkInCustomer(name, phone);
-          store.customers.push(created);
-          session.customerId = created.id;
-        }
+      const attached = attachCustomerOnClose(session, contact, pendingAmount);
+      if (pendingAmount > 0 && !attached) {
+        return fail("Customer name is required for next game / pending");
       }
 
       const end = pause.pausedAt ?? now;
@@ -1607,7 +1679,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
           : null;
       session.finalAmount = finalAmount;
       session.paidAmount = paidAmount;
-      session.pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
+      session.pendingAmount = pendingAmount;
       session.paymentStatus = derivePaymentStatus(finalAmount, paidAmount, discount);
       session.debtBucket = resolveDebtBucket(
         session.pendingAmount,
@@ -1740,13 +1812,15 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       const finalAmount = snookerFinal;
       const paidAmount = roundMoney(Number(body.paidAmount ?? finalAmount));
       const pendingAmount = roundMoney(Math.max(0, finalAmount - paidAmount));
-      if (pendingAmount > 0 && !hasCustomerContact(contact.name, contact.phone)) {
-        return fail("Customer name or phone is required for pending");
+      if (pendingAmount > 0 && !hasPendingCustomerName(contact.name)) {
+        return fail("Customer name is required when payment is pending");
       }
-      if (!customerId && hasCustomerContact(contact.name, contact.phone)) {
-        const created = createWalkInCustomer(contact.name || "Walk-in", contact.phone || null);
-        store.customers.push(created);
-        customerId = created.id;
+      if (pendingAmount > 0 || hasPendingCustomerName(contact.name) || contact.phone.trim()) {
+        const customer = findOrCreateCustomer(
+          contact.name || "Walk-in",
+          contact.phone || null,
+        );
+        customerId = customer.id;
       }
       const payMethod = normalizePaymentMethod(body.paymentMethod);
       const session: Session = {
@@ -2392,8 +2466,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     const activeMembers = members.filter((c) => membershipStatusOf(c, now) === "ACTIVE");
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const newThisMonth = members.filter((c) => new Date(c.createdAt) >= monthStart).length;
-    const todayStart = new Date(now);
-    todayStart.setHours(0, 0, 0, 0);
+    const todayStart = startOfClubDay(now);
     const visitedToday = new Set(
       store.checkIns
         .filter((c) => new Date(c.at) >= todayStart)
@@ -2418,21 +2491,21 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     for (const cin of store.checkIns) {
       const at = new Date(cin.at);
       if (at < range.from || at > range.to) continue;
-      const row = byWeekday.find((d) => d.day === weekdayKey(at));
+      const row = byWeekday.find((d) => d.day === clubWeekdayKey(at));
       if (row) row.checkIns += 1;
     }
     for (const p of store.payments) {
       const at = new Date(p.createdAt);
       if (at < range.from || at > range.to) continue;
       if (!p.customerId) continue;
-      const row = byWeekday.find((d) => d.day === weekdayKey(at));
+      const row = byWeekday.find((d) => d.day === clubWeekdayKey(at));
       if (row) row.amount += p.amount;
     }
     const dailyCheckIns = new Map<string, number>();
     for (const cin of store.checkIns) {
       const at = new Date(cin.at);
       if (at < range.from || at > range.to) continue;
-      const key = at.toISOString().slice(0, 10);
+      const key = clubDayKey(at);
       dailyCheckIns.set(key, (dailyCheckIns.get(key) ?? 0) + 1);
     }
     return ok({
@@ -2498,7 +2571,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
       checkIns: 0,
     }));
     for (const p of paymentsInRange) {
-      const row = byWeekday.find((d) => d.day === weekdayKey(new Date(p.createdAt)));
+      const row = byWeekday.find((d) => d.day === clubWeekdayKey(new Date(p.createdAt)));
       if (!row) continue;
       row.amount += p.amount;
       row.payments += 1;
@@ -2506,7 +2579,7 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     for (const cin of store.checkIns) {
       const at = new Date(cin.at);
       if (at < range.from || at > range.to) continue;
-      const row = byWeekday.find((d) => d.day === weekdayKey(at));
+      const row = byWeekday.find((d) => d.day === clubWeekdayKey(at));
       if (row) row.checkIns += 1;
     }
     const hourBuckets = Array.from({ length: 24 }, (_, hour) => ({ hour, amount: 0, count: 0 }));
@@ -2580,11 +2653,11 @@ export function handleDemoRequest(url: string, init?: RequestInit) {
     }
     const byWeekday = WEEKDAY_KEYS.map((day) => ({ day, visits: 0 }));
     for (const cin of store.checkIns.filter((c) => c.customerId === id)) {
-      const row = byWeekday.find((d) => d.day === weekdayKey(new Date(cin.at)));
+      const row = byWeekday.find((d) => d.day === clubWeekdayKey(new Date(cin.at)));
       if (row) row.visits += 1;
     }
     for (const s of store.sessions.filter((x) => x.customerId === id && x.status === "CLOSED")) {
-      const row = byWeekday.find((d) => d.day === weekdayKey(new Date(s.endTime ?? s.startTime)));
+      const row = byWeekday.find((d) => d.day === clubWeekdayKey(new Date(s.endTime ?? s.startTime)));
       if (row) row.visits += 1;
     }
     return ok({

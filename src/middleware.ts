@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const AUTH_COOKIE = "sc_session";
+/** Set by the browser after online or offline login so floor ops work with no Wi‑Fi. */
+const OFFLINE_AUTH_COOKIE = "sc_offline_session";
 
 const PUBLIC = ["/login"];
 
@@ -17,7 +19,9 @@ export function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  const authed = Boolean(req.cookies.get(AUTH_COOKIE)?.value);
+  const authed = Boolean(
+    req.cookies.get(AUTH_COOKIE)?.value || req.cookies.get(OFFLINE_AUTH_COOKIE)?.value,
+  );
 
   if (pathname === "/login") {
     if (authed) return NextResponse.redirect(new URL("/", req.url));

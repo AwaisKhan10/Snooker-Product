@@ -6,85 +6,257 @@ import {
   setDemoRequestUser,
   type DemoUser,
 } from "@/lib/demo-store";
+import {
+  historyWeight,
+  looksLikeStoreWipe,
+  mergeClubStores,
+  type ClubStore,
+} from "@/lib/club-store-merge";
+import { clubDayKey } from "@/lib/dates";
 
 const DOC = "club/store";
-
-type ClubStore = ReturnType<typeof snapshotDemoStore>;
+const BACKUP_COL = "club_backups";
+const DAILY_BACKUP_COL = "club_daily_backups";
+const MAX_BACKUPS = 30;
+const MAX_DAILY_BACKUPS = 60;
 
 function freshClub(): ClubStore {
   hydrateDemoStore(null);
   return snapshotDemoStore();
 }
 
-let writeChain: Promise<void> = Promise.resolve();
+function stripMeta(store: ClubStore): ClubStore {
+  const clone = JSON.parse(JSON.stringify(store)) as ClubStore & { _meta?: unknown };
+  delete clone._meta;
+  return clone;
+}
+
+function withMeta(store: ClubStore, reason: string) {
+  return {
+    ...JSON.parse(JSON.stringify(stripMeta(store))),
+    _meta: {
+      updatedAt: new Date().toISOString(),
+      reason,
+      weight: historyWeight(store),
+    },
+  };
+}
 
 async function loadStore(): Promise<ClubStore> {
   const snap = await adminDb().doc(DOC).get();
   if (!snap.exists) {
     const seeded = freshClub();
-    await adminDb().doc(DOC).set(JSON.parse(JSON.stringify(seeded)));
+    await adminDb().doc(DOC).set(withMeta(seeded, "seed"));
     return seeded;
   }
-  return snap.data() as ClubStore;
+  return stripMeta(snap.data() as ClubStore);
 }
 
-async function saveStore(store: ClubStore) {
-  await adminDb().doc(DOC).set(JSON.parse(JSON.stringify(store)));
+async function writeBackup(store: ClubStore, reason: string) {
+  try {
+    const id = `${new Date().toISOString().replace(/[:.]/g, "-")}_${reason.replace(/[^a-z0-9_-]/gi, "").slice(0, 40)}`;
+    await adminDb().collection(BACKUP_COL).doc(id).set({
+      savedAt: new Date().toISOString(),
+      reason,
+      counts: {
+        payments: store.payments?.length ?? 0,
+        sessions: store.sessions?.length ?? 0,
+        products: store.products?.length ?? 0,
+        customers: store.customers?.length ?? 0,
+        sales: store.sales?.length ?? 0,
+        expenses: store.expenses?.length ?? 0,
+        weight: historyWeight(store),
+      },
+      store: JSON.parse(JSON.stringify(stripMeta(store))),
+    });
+    const old = await adminDb()
+      .collection(BACKUP_COL)
+      .orderBy("savedAt", "desc")
+      .offset(MAX_BACKUPS)
+      .limit(30)
+      .get();
+    await Promise.all(old.docs.map((d) => d.ref.delete()));
+  } catch {
+    /* backup must never block club ops */
+  }
+}
+
+/** One durable snapshot per Pakistan club day (recoverable for weeks). */
+async function ensureDailyBackup(store: ClubStore) {
+  try {
+    const day = clubDayKey(new Date());
+    const ref = adminDb().collection(DAILY_BACKUP_COL).doc(day);
+    const existing = await ref.get();
+    const weight = historyWeight(store);
+    if (existing.exists) {
+      const prev = Number(existing.data()?.counts?.weight ?? 0);
+      // Upgrade same-day backup if we now have more history
+      if (weight <= prev) return;
+    }
+    await ref.set({
+      savedAt: new Date().toISOString(),
+      day,
+      counts: {
+        payments: store.payments?.length ?? 0,
+        sessions: store.sessions?.length ?? 0,
+        products: store.products?.length ?? 0,
+        customers: store.customers?.length ?? 0,
+        sales: store.sales?.length ?? 0,
+        expenses: store.expenses?.length ?? 0,
+        weight,
+      },
+      store: JSON.parse(JSON.stringify(stripMeta(store))),
+    });
+    const old = await adminDb()
+      .collection(DAILY_BACKUP_COL)
+      .orderBy("day", "desc")
+      .offset(MAX_DAILY_BACKUPS)
+      .limit(20)
+      .get();
+    await Promise.all(old.docs.map((d) => d.ref.delete()));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Persist store safely:
+ * - refuse wipe-shaped payloads (merge instead)
+ * - backup before shrink / sync
+ * - keep daily durable copy
+ */
+async function saveStore(store: ClubStore, reason = "save") {
+  const payload = stripMeta(store);
+  const current = await loadStore().catch(() => null);
+
+  if (current && looksLikeStoreWipe(current, payload)) {
+    const protectedStore = mergeClubStores(current, payload);
+    await writeBackup(current, `blocked-wipe:${reason}`);
+    await adminDb().doc(DOC).set(withMeta(protectedStore, `merge-guard:${reason}`));
+    await ensureDailyBackup(protectedStore);
+    return protectedStore;
+  }
+
+  if (current && historyWeight(payload) < historyWeight(current)) {
+    await writeBackup(current, `before-shrink:${reason}`);
+  } else if (reason.startsWith("sync") || reason.includes("fallback")) {
+    await writeBackup(current ?? payload, `before:${reason}`);
+  }
+
+  await adminDb().doc(DOC).set(withMeta(payload, reason));
+  await ensureDailyBackup(payload);
+  return payload;
+}
+
+/** Guard a candidate write against accidental history loss inside transactions. */
+function guardWrite(previous: ClubStore, next: ClubStore, reason: string): ClubStore {
+  if (looksLikeStoreWipe(previous, next)) {
+    return mergeClubStores(previous, next);
+  }
+  // Small accidental drops (e.g. lost array) — still merge to be safe
+  const prevW = historyWeight(previous);
+  const nextW = historyWeight(next);
+  if (prevW >= 10 && nextW + 3 < prevW && !reason.includes("DELETE") && !reason.includes("delete")) {
+    return mergeClubStores(previous, next);
+  }
+  return next;
 }
 
 /** Wipe transactional data and reset to empty club (keeps login users + tables). */
 export async function resetClubToEmpty() {
   const empty = freshClub();
-  await saveStore(empty);
+  const current = await loadStore().catch(() => empty);
+  await writeBackup(current, "manual-reset");
+  await adminDb().doc(DOC).set(withMeta(empty, "manual-reset"));
   return empty;
 }
 
-/** Serialize Firestore reads/writes so concurrent requests don't clobber data. */
+/**
+ * Serialize Firestore read/modify/write in a transaction so concurrent
+ * Vercel instances cannot clobber each other.
+ */
 export async function runClubRequest(
   url: string,
   init: RequestInit | undefined,
   user: DemoUser | null,
 ) {
-  const run = writeChain.then(async () => {
-    const method = (init?.method || "GET").toUpperCase();
-    const path = new URL(url, "http://club.local").pathname;
+  const method = (init?.method || "GET").toUpperCase();
+  const path = new URL(url, "http://club.local").pathname;
+  const ref = adminDb().doc(DOC);
 
-    // Full-store sync for offline ↔ online (client mirrors Firestore locally)
-    if (path === "/api/sync" && method === "GET") {
-      const store = await loadStore();
-      return {
-        ok: true as const,
-        data: { store, updatedAt: new Date().toISOString() },
-      };
+  // Full-store sync for offline ↔ online (client mirrors Firestore locally)
+  if (path === "/api/sync" && method === "GET") {
+    const store = await loadStore();
+    void ensureDailyBackup(store);
+    return {
+      ok: true as const,
+      data: { store, updatedAt: new Date().toISOString(), weight: historyWeight(store) },
+    };
+  }
+  if (path === "/api/sync" && method === "PUT") {
+    const body = init?.body ? (JSON.parse(String(init.body)) as { store?: ClubStore }) : {};
+    if (!body.store || typeof body.store !== "object") {
+      return { ok: false as const, error: "Missing store payload" };
     }
-    if (path === "/api/sync" && method === "PUT") {
-      const body = init?.body ? (JSON.parse(String(init.body)) as { store?: ClubStore }) : {};
-      if (!body.store || typeof body.store !== "object") {
-        return { ok: false as const, error: "Missing store payload" };
+    const remote = await loadStore();
+    await writeBackup(remote, "before-sync-put");
+    // Always merge — never replace Firebase with a browser cache
+    const merged = mergeClubStores(remote, body.store);
+    const saved = await saveStore(merged, "sync-put");
+    hydrateDemoStore(saved);
+    return {
+      ok: true as const,
+      data: {
+        ok: true,
+        updatedAt: new Date().toISOString(),
+        merged: true,
+        weight: historyWeight(saved),
+      },
+    };
+  }
+
+  // Transactional mutate path
+  try {
+    const result = await adminDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      let store: ClubStore;
+      if (!snap.exists) {
+        store = freshClub();
+      } else {
+        store = stripMeta(snap.data() as ClubStore);
       }
-      await saveStore(body.store);
-      hydrateDemoStore(body.store);
-      return {
-        ok: true as const,
-        data: { ok: true, updatedAt: new Date().toISOString() },
-      };
+      hydrateDemoStore(store);
+      setDemoRequestUser(user);
+      const outcome = handleDemoRequest(url, init);
+      setDemoRequestUser(null);
+      if (!outcome.ok) return outcome;
+      // Read-only requests must not write (avoids normalize/clobber races)
+      if (method === "GET" || method === "HEAD") return outcome;
+      const rawNext = stripMeta(snapshotDemoStore());
+      const next = guardWrite(store, rawNext, `${method} ${path}`);
+      tx.set(ref, withMeta(next, `${method} ${path}`));
+      return outcome;
+    });
+    // Best-effort daily backup outside the transaction
+    if (method !== "GET" && method !== "HEAD") {
+      void loadStore().then((s) => ensureDailyBackup(s)).catch(() => undefined);
     }
-
+    return result;
+  } catch {
+    setDemoRequestUser(null);
+    // Fallback if transaction fails (e.g. size) — still merge-safe
     const store = await loadStore();
     hydrateDemoStore(store);
     setDemoRequestUser(user);
-    const result = handleDemoRequest(url, init);
-    if (result.ok) {
-      await saveStore(snapshotDemoStore());
-    }
+    const outcome = handleDemoRequest(url, init);
     setDemoRequestUser(null);
-    return result;
-  });
-  writeChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+    if (!outcome.ok) return outcome;
+    if (method !== "GET" && method !== "HEAD") {
+      const next = guardWrite(store, snapshotDemoStore(), `fallback:${method} ${path}`);
+      await saveStore(next, `fallback:${method} ${path}`);
+    }
+    return outcome;
+  }
 }
 
 export async function findUserByEmail(email: string) {

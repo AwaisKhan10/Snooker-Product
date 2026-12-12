@@ -104,7 +104,11 @@ export default function CustomersPage() {
           <tbody>
             {rows.map((c) => (
               <tr key={c.id}>
-                <td>{c.name}</td>
+                <td>
+                  <Link className="font-medium underline-offset-2 hover:underline" href={`/customers/${c.id}`}>
+                    {c.name}
+                  </Link>
+                </td>
                 <td>{c.phone ?? "—"}</td>
                 <td>{c.stats.totalSessions}</td>
                 <td>{formatDurationHuman(c.stats.totalMs)}</td>
@@ -113,7 +117,10 @@ export default function CustomersPage() {
                 <td>{c.stats.lastVisit ? format(new Date(c.stats.lastVisit), "dd MMM") : "—"}</td>
                 <td>
                   <div className="flex flex-wrap gap-2">
-                    <Link className="btn btn-felt !min-h-8 text-xs" href={`/memberships/${c.id}`}>
+                    <Link className="btn btn-felt !min-h-8 text-xs" href={`/customers/${c.id}`}>
+                      {t.customer.view}
+                    </Link>
+                    <Link className="btn btn-ghost !min-h-8 text-xs" href={`/memberships/${c.id}`}>
                       {t.customer.card}
                     </Link>
                 {isAdmin ? (

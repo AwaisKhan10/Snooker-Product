@@ -39,10 +39,10 @@ type SessionLite = {
   pausedMs?: number;
 };
 
-function hasCloseContact(name: string, phone: string) {
+/** Pending / partial — real name required (phone optional, helps match same person). */
+function hasPendingName(name: string) {
   const n = name.trim();
-  const p = phone.trim();
-  return Boolean((n && n !== "Walk-in") || p);
+  return Boolean(n && n !== "Walk-in");
 }
 
 function paymentMethodLabel(t: ReturnType<typeof useI18n>["t"], method: PaymentMethod): string {
@@ -376,12 +376,12 @@ export function StopModal({
   }
 
   async function nextGame() {
-    if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
+    const payNow = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
+    const behind = Math.max(0, roundMoney(finalAmount - payNow));
+    if (behind > 0 && !hasPendingName(closeCustomerName)) {
       showSnack(t.session.contactRequiredPending);
       return;
     }
-    const payNow = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
-    const behind = Math.max(0, roundMoney(finalAmount - payNow));
     const ok = confirm(
       t.session.confirmNextGame.replace("{behind}", money(behind, currency)),
     );
@@ -417,18 +417,22 @@ export function StopModal({
     }
   }
 
-  const canClose = hasCloseContact(closeCustomerName, closeCustomerPhone);
+  const payPreview = Math.max(0, Math.min(finalAmount, roundMoney(paid)));
+  const leftPreview = Math.max(0, roundMoney(finalAmount - payPreview));
+  const needsName = leftPreview > 0;
+  const canClose = !needsName || hasPendingName(closeCustomerName);
   const gameSubtotal = applyAdjustments(calc.automaticAmount, discount, 0);
   const playedMins = Math.max(0, Math.round(calc.durationMinutes));
   const displayTable = tableName || session.customer?.name || t.session.walkIn;
 
   async function closeWithPaid(payNowRaw: number, bucket: "PENDING" | "QARZA" | "NONE" = debtBucket) {
-    if (!hasCloseContact(closeCustomerName, closeCustomerPhone)) {
-      showSnack(payNowRaw < finalAmount ? t.session.contactRequiredPending : t.session.contactRequired);
-      return;
-    }
     const payNow = Math.max(0, Math.min(finalAmount, roundMoney(payNowRaw)));
     const left = Math.max(0, roundMoney(finalAmount - payNow));
+    // Fully paid → Walk-in OK. Pending / partial → name required.
+    if (left > 0 && !hasPendingName(closeCustomerName)) {
+      showSnack(t.session.contactRequiredPending);
+      return;
+    }
     if (left > 0) {
       const ok = confirm(
         t.session.confirmQarza
@@ -623,12 +627,15 @@ export function StopModal({
           <div className="stop-card grid gap-3">
             <div className="grid sm:grid-cols-2 gap-2">
               <label className="grid gap-1 text-sm">
-                <span className="stop-sheet__label">{t.customer.name}</span>
+                <span className="stop-sheet__label">
+                  {t.customer.name}
+                  {needsName ? " *" : ""}
+                </span>
                 <input
                   className="input stop-sheet__field"
                   value={closeCustomerName}
                   onChange={(e) => setCloseCustomerName(e.target.value)}
-                  placeholder={t.session.walkIn}
+                  placeholder={needsName ? t.customer.name : t.session.walkIn}
                 />
               </label>
               <label className="grid gap-1 text-sm">
@@ -641,7 +648,11 @@ export function StopModal({
                 />
               </label>
             </div>
-            {!canClose ? <p className="text-sm text-[#ff7b8a]">{t.session.contactHint}</p> : null}
+            {needsName && !hasPendingName(closeCustomerName) ? (
+              <p className="text-sm text-[#ff7b8a]">{t.session.contactHint}</p>
+            ) : !needsName ? (
+              <p className="text-xs" style={{ color: "var(--muted)" }}>{t.session.walkInPaidHint}</p>
+            ) : null}
 
             <label className="grid gap-1 text-sm">
               <span className="stop-sheet__label">{t.session.collectAmount}</span>
@@ -690,12 +701,17 @@ export function StopModal({
           <button
             type="button"
             className="stop-pending-link"
-            disabled={busy || !canClose}
+            disabled={busy || !hasPendingName(closeCustomerName)}
             onClick={() => closeWithPaid(0, "PENDING")}
           >
             {t.session.savePending}
           </button>
-          <LoadingButton className="btn-ghost stop-next" loading={busy} disabled={!canClose} onClick={nextGame}>
+          <LoadingButton
+            className="btn-ghost stop-next"
+            loading={busy}
+            disabled={busy || (leftPreview > 0 && !hasPendingName(closeCustomerName))}
+            onClick={nextGame}
+          >
             {t.session.nextGame}
           </LoadingButton>
         </footer>
@@ -859,10 +875,8 @@ export function ManualSessionModal({
       return;
     }
     const selected = customers.find((c) => c.id === customerId);
-    const contactOk = customerId
-      ? hasCloseContact(selected?.name ?? "", selected?.phone ?? "")
-      : hasCloseContact(name, phone);
-    if (remaining > 0 && !contactOk) {
+    const contactName = customerId ? selected?.name ?? "" : name;
+    if (remaining > 0 && !hasPendingName(contactName)) {
       setError(t.session.contactRequiredPending);
       return;
     }
@@ -935,19 +949,21 @@ export function ManualSessionModal({
           <div className="grid gap-3 mb-3">
             <input
               className="input"
-              placeholder={`${t.customer.name}${remaining > 0 ? " *" : ""}`}
+              placeholder={`${t.customer.name}${remaining > 0 ? " *" : ` (${t.session.walkIn})`}`}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
             <input
               className="input"
-              placeholder={`${t.customer.phone}${remaining > 0 ? " *" : ""}`}
+              placeholder={t.customer.phone}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
             />
             {remaining > 0 ? (
               <p className="text-xs text-[#c8102e]">{t.session.contactRequiredPending}</p>
-            ) : null}
+            ) : (
+              <p className="text-xs" style={{ color: "var(--muted)" }}>{t.session.walkInPaidHint}</p>
+            )}
           </div>
         )}
 
