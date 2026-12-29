@@ -62,7 +62,13 @@ export default function HistoryPage() {
       setLoading(false);
     }
   }
-  useEffect(() => { if (isAdmin) load(); }, [preset, payment, q, isAdmin]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    const id = window.setTimeout(() => {
+      void load();
+    }, q ? 350 : 0);
+    return () => window.clearTimeout(id);
+  }, [preset, payment, q, isAdmin]);
 
   if (!meLoading && !isAdmin) return <AppShell><p>Admin only</p></AppShell>;
 

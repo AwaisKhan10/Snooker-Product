@@ -16,6 +16,24 @@ type SyncPull = {
 };
 
 const REMOTE_WEIGHT_KEY = "sc_remote_weight";
+const PULL_DEBOUNCE_MS = 2_500;
+
+let pullDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let pullInFlight: Promise<boolean> | null = null;
+
+/** Coalesce post-write full pulls into one /api/sync GET per burst. */
+export function schedulePullClubSync() {
+  if (typeof window === "undefined") return;
+  if (pullDebounceTimer) clearTimeout(pullDebounceTimer);
+  pullDebounceTimer = setTimeout(() => {
+    pullDebounceTimer = null;
+    if (!pullInFlight) {
+      pullInFlight = pullClubSync().finally(() => {
+        pullInFlight = null;
+      });
+    }
+  }, PULL_DEBOUNCE_MS);
+}
 
 function markDirty(dirty: boolean) {
   if (typeof window === "undefined") return;

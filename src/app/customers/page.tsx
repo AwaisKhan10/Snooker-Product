@@ -46,7 +46,12 @@ export default function CustomersPage() {
       setLoading(false);
     }
   }
-  useEffect(() => { load(); }, [q]);
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void load();
+    }, q ? 350 : 0);
+    return () => window.clearTimeout(id);
+  }, [q]);
 
   async function save() {
     if (!form.name.trim()) return;

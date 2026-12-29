@@ -23,10 +23,9 @@ const PREFETCH_ROUTES = [
   "/memberships/scan",
 ];
 
-function warmPrefetch() {
-  if (typeof window === "undefined") return;
+function warmPrefetch(router: ReturnType<typeof useRouter>) {
   for (const path of PREFETCH_ROUTES) {
-    void fetch(path, { credentials: "same-origin" }).catch(() => undefined);
+    router.prefetch(path);
   }
 }
 
@@ -79,7 +78,7 @@ export default function LoginPage() {
         if (data.user) cacheOfflineUser(data.user);
         // Prime local club DB so the floor keeps working if Wi‑Fi drops later
         void pullClubSync()
-          .then(() => warmPrefetch())
+          .then(() => warmPrefetch(router))
           .catch(() => undefined);
         router.push("/");
         router.refresh();
