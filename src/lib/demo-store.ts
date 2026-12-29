@@ -523,6 +523,12 @@ export function setDemoRequestUser(user: DemoUser | null) {
   requestUser = user;
 }
 
+/** Release in-memory store after a serverless invocation (avoids stale reads on warm instances). */
+export function resetDemoStoreMemory() {
+  memory = null;
+  requestUser = null;
+}
+
 function load(): Store {
   if (memory) return memory;
   if (typeof window !== "undefined") {
