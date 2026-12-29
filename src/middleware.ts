@@ -38,5 +38,11 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image).*)"],
+  matcher: [
+    /*
+     * Auth gate only for app pages — skip APIs, static files, and common assets
+     * so Edge middleware CPU stays low.
+     */
+    "/((?!_next/static|_next/image|api|favicon.ico|sw.js|manifest.webmanifest|.*\\..*).*)",
+  ],
 };

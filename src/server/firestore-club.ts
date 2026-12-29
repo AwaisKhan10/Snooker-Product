@@ -2,6 +2,7 @@ import { adminDb } from "@/lib/firebase-admin";
 import {
   handleDemoRequest,
   hydrateDemoStore,
+  resetDemoStoreMemory,
   snapshotDemoStore,
   setDemoRequestUser,
   type DemoUser,
@@ -26,14 +27,14 @@ function freshClub(): ClubStore {
 }
 
 function stripMeta(store: ClubStore): ClubStore {
-  const clone = JSON.parse(JSON.stringify(store)) as ClubStore & { _meta?: unknown };
+  const clone = structuredClone(store) as ClubStore & { _meta?: unknown };
   delete clone._meta;
   return clone;
 }
 
 function withMeta(store: ClubStore, reason: string) {
   return {
-    ...JSON.parse(JSON.stringify(stripMeta(store))),
+    ...structuredClone(stripMeta(store)),
     _meta: {
       updatedAt: new Date().toISOString(),
       reason,
@@ -67,7 +68,7 @@ async function writeBackup(store: ClubStore, reason: string) {
         expenses: store.expenses?.length ?? 0,
         weight: historyWeight(store),
       },
-      store: JSON.parse(JSON.stringify(stripMeta(store))),
+      store: structuredClone(stripMeta(store)),
     });
     const old = await adminDb()
       .collection(BACKUP_COL)
@@ -105,7 +106,7 @@ async function ensureDailyBackup(store: ClubStore) {
         expenses: store.expenses?.length ?? 0,
         weight,
       },
-      store: JSON.parse(JSON.stringify(stripMeta(store))),
+      store: structuredClone(stripMeta(store)),
     });
     const old = await adminDb()
       .collection(DAILY_BACKUP_COL)
@@ -187,32 +188,48 @@ export async function runClubRequest(
   // Full-store sync for offline ↔ online (client mirrors Firestore locally)
   if (path === "/api/sync" && method === "GET") {
     const store = await loadStore();
-    void ensureDailyBackup(store);
     return {
       ok: true as const,
       data: { store, updatedAt: new Date().toISOString(), weight: historyWeight(store) },
     };
   }
   if (path === "/api/sync" && method === "PUT") {
-    const body = init?.body ? (JSON.parse(String(init.body)) as { store?: ClubStore }) : {};
-    if (!body.store || typeof body.store !== "object") {
-      return { ok: false as const, error: "Missing store payload" };
+    try {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { store?: ClubStore }) : {};
+      if (!body.store || typeof body.store !== "object") {
+        return { ok: false as const, error: "Missing store payload" };
+      }
+      const remote = await loadStore();
+      await writeBackup(remote, "before-sync-put");
+      // Always merge — never replace Firebase with a browser cache
+      const merged = mergeClubStores(remote, body.store);
+      const saved = await saveStore(merged, "sync-put");
+      hydrateDemoStore(saved);
+      return {
+        ok: true as const,
+        data: {
+          ok: true,
+          updatedAt: new Date().toISOString(),
+          merged: true,
+          weight: historyWeight(saved),
+        },
+      };
+    } finally {
+      resetDemoStoreMemory();
     }
-    const remote = await loadStore();
-    await writeBackup(remote, "before-sync-put");
-    // Always merge — never replace Firebase with a browser cache
-    const merged = mergeClubStores(remote, body.store);
-    const saved = await saveStore(merged, "sync-put");
-    hydrateDemoStore(saved);
-    return {
-      ok: true as const,
-      data: {
-        ok: true,
-        updatedAt: new Date().toISOString(),
-        merged: true,
-        weight: historyWeight(saved),
-      },
-    };
+  }
+
+  // Read-only club APIs: single Firestore get (no transaction retry loop).
+  if (method === "GET" || method === "HEAD") {
+    try {
+      const store = await loadStore();
+      hydrateDemoStore(store);
+      setDemoRequestUser(user);
+      return handleDemoRequest(url, init);
+    } finally {
+      setDemoRequestUser(null);
+      resetDemoStoreMemory();
+    }
   }
 
   // Transactional mutate path
@@ -230,32 +247,31 @@ export async function runClubRequest(
       const outcome = handleDemoRequest(url, init);
       setDemoRequestUser(null);
       if (!outcome.ok) return outcome;
-      // Read-only requests must not write (avoids normalize/clobber races)
-      if (method === "GET" || method === "HEAD") return outcome;
       const rawNext = stripMeta(snapshotDemoStore());
       const next = guardWrite(store, rawNext, `${method} ${path}`);
       tx.set(ref, withMeta(next, `${method} ${path}`));
       return outcome;
     });
-    // Best-effort daily backup outside the transaction
-    if (method !== "GET" && method !== "HEAD") {
-      void loadStore().then((s) => ensureDailyBackup(s)).catch(() => undefined);
-    }
+    void loadStore().then((s) => ensureDailyBackup(s)).catch(() => undefined);
     return result;
   } catch {
     setDemoRequestUser(null);
     // Fallback if transaction fails (e.g. size) — still merge-safe
-    const store = await loadStore();
-    hydrateDemoStore(store);
-    setDemoRequestUser(user);
-    const outcome = handleDemoRequest(url, init);
-    setDemoRequestUser(null);
-    if (!outcome.ok) return outcome;
-    if (method !== "GET" && method !== "HEAD") {
+    try {
+      const store = await loadStore();
+      hydrateDemoStore(store);
+      setDemoRequestUser(user);
+      const outcome = handleDemoRequest(url, init);
+      setDemoRequestUser(null);
+      if (!outcome.ok) return outcome;
       const next = guardWrite(store, snapshotDemoStore(), `fallback:${method} ${path}`);
       await saveStore(next, `fallback:${method} ${path}`);
+      return outcome;
+    } finally {
+      resetDemoStoreMemory();
     }
-    return outcome;
+  } finally {
+    resetDemoStoreMemory();
   }
 }
 

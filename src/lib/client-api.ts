@@ -2,7 +2,7 @@
 
 import { localClubApi } from "@/lib/offline/local-api";
 import { isBrowserOnline } from "@/lib/offline/status";
-import { isOfflineDirty, pullClubSync, pushClubSync } from "@/lib/offline/sync";
+import { isOfflineDirty, pushClubSync, schedulePullClubSync } from "@/lib/offline/sync";
 
 const NETWORK_TIMEOUT_MS = 4500;
 
@@ -60,9 +60,9 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
     if (!res.ok) {
       throw new Error(typeof data.error === "string" ? data.error : "Request failed");
     }
-    // Keep browser mirror fresh after writes so offline mode has latest bills/timers
+    // Debounced full mirror refresh after writes (fewer heavy /api/sync GETs during busy shifts)
     if (method !== "GET") {
-      void pullClubSync().catch(() => undefined);
+      schedulePullClubSync();
     }
     return data as T;
   } catch (err) {
